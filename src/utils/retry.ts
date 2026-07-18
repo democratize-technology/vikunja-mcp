@@ -128,10 +128,18 @@ export async function withRetry<T>(
   let delay = opts.initialDelay || 1000;
 
   for (let attempt = 0; attempt <= (opts.maxRetries || 3); attempt++) {
+    // A fresh, unregistered breaker per invocation. Reusing the registry here is
+    // wrong: createCircuitBreaker caches by name, and a cached breaker stays bound
+    // to the FIRST operation closure it wrapped — every later withRetry call would
+    // silently execute that first operation instead of its own.
+    const breaker = new CircuitBreaker(operation, {
+      timeout: opts.timeout,
+      resetTimeout: opts.resetTimeout,
+      errorThresholdPercentage: opts.errorThresholdPercentage,
+      volumeThreshold: opts.volumeThreshold
+    });
     try {
-      // Use circuit breaker for the operation
-      const breaker = createCircuitBreaker(operation, 'anonymous', opts);
-      return await breaker.fire() as Promise<T>;
+      return await breaker.fire() as T;
     } catch (error) {
       lastError = error;
 
@@ -151,6 +159,9 @@ export async function withRetry<T>(
       // Wait before retrying with exponential backoff
       await new Promise(resolve => setTimeout(resolve, delay));
       delay = Math.min(delay * (opts.backoffFactor || 2), opts.maxDelay || 30000);
+    } finally {
+      // Release the breaker's rolling-stats timer
+      breaker.shutdown();
     }
   }
 

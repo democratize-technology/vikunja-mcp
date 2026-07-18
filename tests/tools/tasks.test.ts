@@ -1464,8 +1464,8 @@ describe('Tasks Tool', () => {
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledTimes(1);
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2, 3],
-        field: 'done',
-        value: true,
+        fields: ['done'],
+        values: { done: true },
       });
 
       // Should fetch updated tasks after bulk update
@@ -1499,8 +1499,8 @@ describe('Tasks Tool', () => {
       // Should call bulk update API with boolean false (not string "false")
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'done',
-        value: false, // Converted from string "false" to boolean false
+        fields: ['done'],
+        values: { done: false }, // Converted from string "false" to boolean false
       });
       
       const markdown = result.content[0].text;
@@ -1666,8 +1666,8 @@ describe('Tasks Tool', () => {
 
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'done',
-        value: true, // Should be converted to boolean
+        fields: ['done'],
+        values: { done: true }, // Should be converted to boolean
       });
       expect(result.content[0].text).toContain('"success": true');
     });
@@ -1691,8 +1691,8 @@ describe('Tasks Tool', () => {
 
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'priority',
-        value: 5, // Should be converted to number
+        fields: ['priority'],
+        values: { priority: 5 }, // Should be converted to number
       });
       expect(result.content[0].text).toContain('"success": true');
     });
@@ -1716,8 +1716,8 @@ describe('Tasks Tool', () => {
       // Verify bulk update API was called
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'priority',
-        value: 5,
+        fields: ['priority'],
+        values: { priority: 5 },
       });
 
       // New implementation may handle task fetching differently
@@ -1764,8 +1764,8 @@ describe('Tasks Tool', () => {
       // Verify bulk update API was called first
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [371, 372],
-        field: 'priority',
-        value: 5,
+        fields: ['priority'],
+        values: { priority: 5 },
       });
 
       // Verify fallback to individual updates was triggered
@@ -1916,8 +1916,8 @@ describe('Tasks Tool', () => {
 
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'repeat_after',
-        value: 7,
+        fields: ['repeat_after'],
+        values: { repeat_after: 7 },
       });
 
       const markdown = result.content[0].text;
@@ -2068,15 +2068,16 @@ describe('Tasks Tool', () => {
       const aorpStatus = parsed.getAorpStatus();
       expect(aorpStatus.type).toBe('success');
       expect(markdown).toContain('Successfully updated 2 tasks');
-      expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
-        task_ids: [1, 2],
-        field: 'assignees',
-        value: [1, 2],
-      });
+      // Assignees can't go through the native bulk endpoint; per-task updates are used instead
+      expect(mockClient.tasks.bulkUpdateTasks).not.toHaveBeenCalled();
+      expect(mockClient.tasks.bulkAssignUsersToTask).toHaveBeenCalledWith(1, { user_ids: [1, 2] });
+      expect(mockClient.tasks.bulkAssignUsersToTask).toHaveBeenCalledWith(2, { user_ids: [1, 2] });
     });
 
     it('should handle bulk update for labels field', async () => {
-      mockClient.tasks.getTask.mockResolvedValue({ ...mockTask, labels: [] });
+      mockClient.tasks.getTask.mockImplementation((id: number) =>
+        Promise.resolve({ ...mockTask, id, labels: [] })
+      );
       mockClient.tasks.bulkUpdateTasks.mockResolvedValue({ message: 'Tasks updated successfully' });
 
       const result = await callTool('bulk-update', {
@@ -2090,11 +2091,10 @@ describe('Tasks Tool', () => {
       const aorpStatus = parsed.getAorpStatus();
       expect(aorpStatus.type).toBe('success');
       expect(markdown).toContain('Successfully updated 2 tasks');
-      expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
-        task_ids: [1, 2],
-        field: 'labels',
-        value: [1, 2, 3],
-      });
+      // Labels can't go through the native bulk endpoint; per-task updates are used instead
+      expect(mockClient.tasks.bulkUpdateTasks).not.toHaveBeenCalled();
+      expect(mockClient.tasks.updateTaskLabels).toHaveBeenCalledWith(1, { label_ids: [1, 2, 3] });
+      expect(mockClient.tasks.updateTaskLabels).toHaveBeenCalledWith(2, { label_ids: [1, 2, 3] });
     });
 
     it('should handle bulk update for due_date field', async () => {
@@ -2114,8 +2114,8 @@ describe('Tasks Tool', () => {
       expect(markdown).toContain('Successfully updated 2 tasks');
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'due_date',
-        value: '2024-12-31T23:59:59Z',
+        fields: ['due_date'],
+        values: { due_date: '2024-12-31T23:59:59Z' },
       });
     });
 
@@ -2136,8 +2136,8 @@ describe('Tasks Tool', () => {
       expect(markdown).toContain('Successfully updated 2 tasks');
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'project_id',
-        value: 5,
+        fields: ['project_id'],
+        values: { project_id: 5 },
       });
     });
 
@@ -2175,8 +2175,8 @@ describe('Tasks Tool', () => {
       expect(markdown).toContain('Successfully updated 2 tasks');
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'repeat_after',
-        value: 86400,
+        fields: ['repeat_after'],
+        values: { repeat_after: 86400 },
       });
     });
 
@@ -2190,18 +2190,15 @@ describe('Tasks Tool', () => {
         .mockResolvedValueOnce({ ...mockTask, id: 1, assignees: [] });
       mockClient.tasks.bulkAssignUsersToTask.mockRejectedValue(new Error('Invalid user ID'));
 
-      const result = await callTool('bulk-update', {
-        taskIds: [1],
-        field: 'assignees',
-        value: [999],
-      });
-
-      // The bulk update should succeed but warn about assignee failures
-      const markdown = result.content[0].text;
-      const parsed = parseMarkdown(markdown);
-      const aorpStatus = parsed.getAorpStatus();
-      expect(aorpStatus.type).toBe('success');
-      expect(markdown).toContain('Successfully updated 1 tasks');
+      // Assignee updates go through per-task updates; a non-auth failure on the
+      // only task must surface as an error, not a fake success
+      await expect(
+        callTool('bulk-update', {
+          taskIds: [1],
+          field: 'assignees',
+          value: [999],
+        }),
+      ).rejects.toThrow('Bulk update failed');
     });
 
     it('should handle assignee removal failures during bulk update', async () => {
