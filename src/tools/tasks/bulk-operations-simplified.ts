@@ -100,27 +100,81 @@ export async function bulkUpdateTasks(args: BulkUpdateArgs): Promise<{ content: 
 
     try {
       if (!args.field) throw new MCPError(ErrorCode.VALIDATION_ERROR, 'Field required');
-      const bulkOp = { task_ids: taskIds, field: args.field, value: args.value };
-      if (args.field === 'repeat_mode' && typeof args.value === 'string') {
-        bulkOp.value = REPEAT_MODE_MAP[args.value] ?? args.value;
+
+      // Assignees and labels have their own endpoints; the native bulk endpoint
+      // does not handle them, so go straight to per-task updates.
+      if (args.field === 'assignees' || args.field === 'labels') {
+        return await updateWithFallback();
       }
 
-      const result = await client.tasks.bulkUpdateTasks(bulkOp);
+      let apiValue = args.value;
+      if (args.field === 'repeat_mode' && typeof args.value === 'string') {
+        apiValue = REPEAT_MODE_MAP[args.value] ?? args.value;
+      }
+
+      // Snapshot assignees first: Vikunja's bulk endpoint clears them server-side
+      // even for a correctly-scoped update (verified against 2.3.0 with the raw API),
+      // so they must be re-added after the bulk call.
+      const preFetch = await processors.update.processBatches(taskIds, async (id) => await client.tasks.getTask(id));
+      if (preFetch.failed.length > 0) {
+        logger.warn('Could not snapshot assignees for some tasks before bulk update', {
+          taskIds: preFetch.failed.map(f => f.originalItem),
+        });
+      }
+      const assigneesByTask = new Map<number, number[]>();
+      for (const t of preFetch.successful) {
+        if (!t?.id) continue;
+        const ids = (t.assignees ?? []).map((a: Assignee) => a.id).filter((id): id is number => id !== undefined);
+        if (ids.length > 0) assigneesByTask.set(t.id, ids);
+      }
+      // Vikunja's POST /tasks/bulk contract is { task_ids, fields: string[], values: Task }.
+      // Any other shape makes the server apply a zero-value task to every id, wiping
+      // description/priority/due_date/assignees (#46). node-vikunja's TaskBulkOperation
+      // type predates this contract, hence the cast.
+      const bulkOp = { task_ids: taskIds, fields: [args.field], values: { [args.field]: apiValue } };
+
+      const result = await client.tasks.bulkUpdateTasks(
+        bulkOp as unknown as Parameters<typeof client.tasks.bulkUpdateTasks>[0]
+      );
+      // Vikunja 2.x echoes { task_ids, fields, values, tasks: Task[] }; older builds returned Task[].
+      const resultTasks: Task[] = Array.isArray(result)
+        ? result
+        : result && typeof result === 'object' && Array.isArray((result as { tasks?: Task[] }).tasks)
+          ? (result as { tasks: Task[] }).tasks
+          : [];
       let updatedTasks: Task[] = [];
       let shouldFallback = false;
 
-      if (Array.isArray(result) && result.length > 0) {
-        const isValid = result.every(t => t && typeof t === 'object' && 'project_id' in t && 'title' in t);
+      if (resultTasks.length > 0) {
+        const isValid = resultTasks.every(t => t && typeof t === 'object' && 'project_id' in t && 'title' in t);
         let hasValue = true;
-        if (args.field && ['priority', 'done', 'due_date', 'project_id'].includes(args.field)) {
-          hasValue = result.every(t => t[args.field as keyof Task] === args.value);
+        if (args.field && ['priority', 'done', 'project_id'].includes(args.field)) {
+          hasValue = resultTasks.every(t => t[args.field as keyof Task] === args.value);
         }
         if (isValid && hasValue) {
-          updatedTasks = result;
+          updatedTasks = resultTasks;
         } else if (isValid && !hasValue) {
           // API returned success but values weren't updated - trigger fallback
           shouldFallback = true;
         }
+      }
+
+      // Restore the assignees the bulk endpoint cleared. Sequential on purpose:
+      // concurrent writes against SQLite-backed instances 500 with "database is locked" (#79).
+      if (assigneesByTask.size > 0 && !shouldFallback) {
+        for (const [taskId, userIds] of assigneesByTask) {
+          for (const userId of userIds) {
+            try {
+              await client.tasks.assignUserToTask(taskId, userId);
+            } catch (e) {
+              logger.warn('Could not restore assignee after bulk update', {
+                taskId, userId, error: e instanceof Error ? e.message : String(e),
+              });
+            }
+          }
+        }
+        // Re-fetch below so the response reflects the restored assignees
+        updatedTasks = [];
       }
 
       // If we have valid updated tasks and no fallback needed, return success

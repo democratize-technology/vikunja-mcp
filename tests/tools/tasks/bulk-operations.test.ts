@@ -139,8 +139,8 @@ describe('Bulk operations', () => {
 
         expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
           task_ids: [1, 2],
-          field: 'done',
-          value: true,
+          fields: ['done'],
+          values: { done: true },
         });
       });
 
@@ -152,8 +152,8 @@ describe('Bulk operations', () => {
 
         expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
           task_ids: [1, 2],
-          field: 'done',
-          value: false,
+          fields: ['done'],
+          values: { done: false },
         });
       });
 
@@ -165,8 +165,8 @@ describe('Bulk operations', () => {
 
         expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
           task_ids: [1, 2],
-          field: 'priority',
-          value: 3,
+          fields: ['priority'],
+          values: { priority: 3 },
         });
       });
     });
@@ -183,8 +183,8 @@ describe('Bulk operations', () => {
 
         expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
           task_ids: [1, 2],
-          field: 'done',
-          value: true,
+          fields: ['done'],
+          values: { done: true },
         });
 
         const markdown = result.content[0].text;
@@ -203,11 +203,14 @@ describe('Bulk operations', () => {
         ];
 
         mockClient.tasks.bulkUpdateTasks.mockResolvedValue(mockMessage);
-        mockClient.tasks.getTask.mockResolvedValueOnce(mockTasks[0]).mockResolvedValueOnce(mockTasks[1]);
+        mockClient.tasks.getTask.mockImplementation((id: number) =>
+          Promise.resolve(mockTasks[id - 1])
+        );
 
         const result = await bulkUpdateTasks({ taskIds: [1, 2], field: 'done', value: true });
 
-        expect(mockClient.tasks.getTask).toHaveBeenCalledTimes(2);
+        // Called for the pre-update assignee snapshot and again to fetch results
+        expect(mockClient.tasks.getTask).toHaveBeenCalledTimes(4);
 
         const markdown = result.content[0].text;
         const parsed = parseMarkdown(markdown);
@@ -223,8 +226,8 @@ describe('Bulk operations', () => {
 
         expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
           task_ids: [1],
-          field: 'repeat_mode',
-          value: 1,
+          fields: ['repeat_mode'],
+          values: { repeat_mode: 1 },
         });
       });
     });
@@ -658,8 +661,8 @@ describe('Bulk operations', () => {
 
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: taskIds,
-        field: 'done',
-        value: true,
+        fields: ['done'],
+        values: { done: true },
       });
 
       const markdown = result.content[0].text;
