@@ -69,6 +69,13 @@ export interface RetryOptions {
   initialDelay?: number;
   backoffFactor?: number;
   maxDelay?: number;
+  /**
+   * Name of the circuit breaker, i.e. the FAMILY of operations it guards.
+   * The RETRY_CONFIG presets already carried this field, but it was missing from
+   * this interface, so it was dead configuration: every call fell into a single
+   * global breaker named 'anonymous'.
+   */
+  circuitBreakerName?: string;
 }
 
 // Production-ready defaults
@@ -80,7 +87,8 @@ const DEFAULT_OPTIONS: Required<Omit<RetryOptions, 'shouldRetry'>> = {
   volumeThreshold: 5,
   initialDelay: 1000,
   backoffFactor: 2,
-  maxDelay: 30000
+  maxDelay: 30000,
+  circuitBreakerName: 'default'
 };
 
 /**
@@ -103,7 +111,16 @@ export function createCircuitBreaker<T>(
     timeout: opts.timeout,
     resetTimeout: opts.resetTimeout,
     errorThresholdPercentage: opts.errorThresholdPercentage,
-    volumeThreshold: opts.volumeThreshold
+    volumeThreshold: opts.volumeThreshold,
+    // Without an errorFilter, opossum counts EVERY rejection as a circuit failure,
+    // including 401/403 permission errors. Real-world case: an API token missing a
+    // nested scope returns 401 on a handful of writes, which opens the circuit and
+    // then reports "Breaker is open" for 30s (renewable) across that whole family of
+    // operations. A misconfigured token thus takes down healthy calls and masks the
+    // real diagnosis, because the surfaced message no longer matches
+    // isAuthenticationError(). An auth error is not a service outage: it must not
+    // open the circuit.
+    errorFilter: (error: unknown) => isAuthenticationError(error),
   });
 
   // Register with the global registry
@@ -119,19 +136,44 @@ export function createCircuitBreaker<T>(
 /**
  * Execute operation with automatic retry and circuit breaking
  */
+/**
+ * Generic breaker action: runs whatever thunk it is handed as an argument.
+ * It lives OUTSIDE withRetry so the registered breaker never closes over one
+ * concrete operation (see the note below).
+ */
+async function invokeThunk<T>(operation: () => Promise<T>): Promise<T> {
+  return operation();
+}
+
 export async function withRetry<T>(
   operation: () => Promise<T>,
   options: RetryOptions = {}
 ): Promise<T> {
   const opts = { ...DEFAULT_OPTIONS, ...options };
+  // One breaker per FAMILY of operations rather than a single global one, so a
+  // failing label write does not open the circuit for task creation. Defaults to
+  // 'default' when the caller does not name it.
+  const breakerName = opts.circuitBreakerName || 'default';
   let lastError: unknown;
   let delay = opts.initialDelay || 1000;
 
   for (let attempt = 0; attempt <= (opts.maxRetries || 3); attempt++) {
     try {
-      // Use circuit breaker for the operation
-      const breaker = createCircuitBreaker(operation, 'anonymous', opts);
-      return await breaker.fire() as Promise<T>;
+      // Previously: `createCircuitBreaker(operation, 'anonymous', opts)` followed by
+      // `breaker.fire()`. Because the registry returns the ALREADY existing breaker for
+      // a given name, and opossum freezes the action in its constructor
+      // (`this.action = action`), the FIRST operation of the process was captured and
+      // every later call re-executed that same one -- while reporting success.
+      // Demonstrated: three withRetry calls with two distinct closures ran the first
+      // one 3x and the second one 0x, all returning the first one's value.
+      // The fix: the breaker's action is a generic invoker, and the real operation
+      // travels as an ARGUMENT to fire(), which opossum forwards to the action.
+      const breaker = createCircuitBreaker(
+        invokeThunk as unknown as () => Promise<T>,
+        breakerName,
+        opts,
+      );
+      return (await breaker.fire(operation)) as T;
     } catch (error) {
       lastError = error;
 
