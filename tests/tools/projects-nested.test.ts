@@ -344,7 +344,19 @@ describe('Projects Tool - Nested Project Features', () => {
       expect(markdown).toContain("## ✅ Success");
       expect(markdown).toContain("**Operation:** move_project");
       expect(markdown).toContain('Moved project "Orphan Project" to parent project 1');
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(5, { parent_project_id: 1 });
+      // FORK 2026-08-01: mover ya NO manda solo {parent_project_id}. El update de Vikunja
+      // no es un PATCH y los campos omitidos se guardaban a cero, así que mover borraba
+      // título, color e identifier del proyecto (medido contra v2.4.0). Ahora se reenvía
+      // el proyecto entero con el padre nuevo encima; ver `payloadCompleto` en crud.ts.
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(
+        5,
+        expect.objectContaining({
+          title: 'Orphan Project',
+          description: 'No parent',
+          hex_color: '#ffff00',
+          parent_project_id: 1,
+        }),
+      );
     });
 
     it('should move project to root level', async () => {
