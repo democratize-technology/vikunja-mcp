@@ -8,6 +8,7 @@ import type { BatchResult } from '../../../utils/performance/batch-processor';
 import type { Task, VikunjaClient } from 'node-vikunja';
 import { BatchProcessorFactory, BulkOperationValidator, BulkOperationErrorHandler, type BulkUpdateArgs, type BulkDeleteArgs, type BulkCreateArgs, type BulkCreateTaskData } from './index';
 import { convertRepeatConfiguration } from '../validation';
+import { addLabelsToTaskAdditive } from '../labels';
 import { REPEAT_MODE_MAP } from '../constants';
 
 import { formatAorpAsMarkdown } from '../../../utils/response-factory';
@@ -457,18 +458,14 @@ export const BulkOperationProcessor = {
     taskId: number,
     taskData: BulkCreateTaskData
   ): Promise<void> {
-    // Add labels and assignees if provided
+    // Add labels and assignees if provided.
+    // Labels go through the INDIVIDUAL endpoint rather than the bulk one, which swallows
+    // them without applying anything (it expects `{labels: [...]}`, not `{label_ids: [...]}`)
+    // while reporting success. `addLabelsToTaskAdditive` carries its own retry, so the
+    // `withRetry` wrapper is no longer needed here. The task was just created, so
+    // `currentLabelIds: []` avoids a pointless read.
     if (taskData.labels && taskData.labels.length > 0) {
-      await withRetry(
-        () => client.tasks.updateTaskLabels(taskId, {
-          label_ids: taskData.labels || [],
-        }),
-        {
-          maxRetries: RETRY_CONFIG.AUTH_ERRORS.maxRetries,
-          timeout: RETRY_CONFIG.AUTH_ERRORS.initialDelay + RETRY_CONFIG.AUTH_ERRORS.maxDelay,
-          shouldRetry: (error: unknown) => isAuthenticationError(error)
-        }
-      );
+      await addLabelsToTaskAdditive(client, taskId, taskData.labels, { currentLabelIds: [] });
     }
 
     if (taskData.assignees && taskData.assignees.length > 0) {

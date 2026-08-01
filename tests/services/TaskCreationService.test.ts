@@ -27,7 +27,12 @@ describe('TaskCreationService', () => {
       tasks: {
         createTask: jest.fn(),
         getTask: jest.fn(),
+        // FORK 2026-08-01: las etiquetas se aplican con el endpoint INDIVIDUAL
+        // (`addLabelToTask`), no con el bulk `updateTaskLabels({label_ids})`, que contra
+        // v2.4.0 responde éxito sin aplicar nada. Se mantiene el bulk en el mock porque
+        // algún test aún comprueba que NO se llama.
         updateTaskLabels: jest.fn(),
+        addLabelToTask: jest.fn(),
         bulkAssignUsersToTask: jest.fn(),
       },
     } as jest.Mocked<TypedVikunjaClient>;
@@ -79,7 +84,7 @@ describe('TaskCreationService', () => {
       } as Task;
 
       mockClient.tasks.createTask.mockResolvedValue(createdTask);
-      mockClient.tasks.updateTaskLabels.mockResolvedValue({});
+      mockClient.tasks.addLabelToTask.mockResolvedValue({});
       mockClient.tasks.getTask.mockResolvedValue({
         ...createdTask,
         labels: [
@@ -230,7 +235,7 @@ describe('TaskCreationService', () => {
       } as Task;
 
       mockClient.tasks.createTask.mockResolvedValue(createdTask);
-      mockClient.tasks.updateTaskLabels.mockResolvedValue({});
+      mockClient.tasks.addLabelToTask.mockResolvedValue({});
       mockClient.tasks.getTask.mockResolvedValue({
         ...createdTask,
         labels: [
@@ -250,9 +255,9 @@ describe('TaskCreationService', () => {
       // Assert
       expect(result.success).toBe(true);
       expect(result.warnings).toBeUndefined();
-      expect(mockClient.tasks.updateTaskLabels).toHaveBeenCalledWith(123, {
-        label_ids: [1, 2],
-      });
+      // FORK 2026-08-01: una llamada por etiqueta, por el endpoint individual.
+      expect(mockClient.tasks.addLabelToTask).toHaveBeenCalledWith(123, { task_id: 123, label_id: 1 });
+      expect(mockClient.tasks.addLabelToTask).toHaveBeenCalledWith(123, { task_id: 123, label_id: 2 });
       expect(mockClient.tasks.getTask).toHaveBeenCalledWith(123);
     });
 
@@ -266,7 +271,7 @@ describe('TaskCreationService', () => {
       } as Task;
 
       mockClient.tasks.createTask.mockResolvedValue(createdTask);
-      mockClient.tasks.updateTaskLabels.mockResolvedValue({});
+      mockClient.tasks.addLabelToTask.mockResolvedValue({});
       mockClient.tasks.getTask.mockResolvedValue({
         ...createdTask,
         labels: [], // No labels assigned despite successful API call
@@ -286,6 +291,11 @@ describe('TaskCreationService', () => {
       expect(result.warnings![0]).toContain('Labels specified but not assigned');
     });
 
+    // FORK 2026-08-01: el camino de etiquetas pasó al endpoint individual, que va envuelto
+    // en `withRetry` con RETRY_CONFIG.AUTH_ERRORS (la convención del proyecto: los 401 se
+    // reintentan por un fallo transitorio conocido de Vikunja tras conectar). Esa cadena de
+    // reintentos con espera tarda más que el tope de 5 s de Jest, así que este test necesita
+    // margen propio. No es lentitud accidental: es el reintento haciendo su trabajo.
     it('should handle label assignment authentication error', async () => {
       // Arrange
       const createdTask: Task = {
@@ -298,7 +308,7 @@ describe('TaskCreationService', () => {
       (isAuthenticationError as jest.Mock).mockReturnValue(true);
 
       mockClient.tasks.createTask.mockResolvedValue(createdTask);
-      mockClient.tasks.updateTaskLabels.mockRejectedValue(labelError);
+      mockClient.tasks.addLabelToTask.mockRejectedValue(labelError);
 
       // Act
       const result = await taskCreationService.createTask(
@@ -312,7 +322,7 @@ describe('TaskCreationService', () => {
       expect(result.success).toBe(true);
       expect(result.warnings).toHaveLength(1);
       expect(result.warnings![0]).toContain('Label assignment requires JWT authentication');
-    });
+    }, 20000);
 
     it('should handle label assignment general error', async () => {
       // Arrange
@@ -326,7 +336,7 @@ describe('TaskCreationService', () => {
       (isAuthenticationError as jest.Mock).mockReturnValue(false);
 
       mockClient.tasks.createTask.mockResolvedValue(createdTask);
-      mockClient.tasks.updateTaskLabels.mockRejectedValue(labelError);
+      mockClient.tasks.addLabelToTask.mockRejectedValue(labelError);
 
       // Act
       const result = await taskCreationService.createTask(
@@ -356,7 +366,7 @@ describe('TaskCreationService', () => {
       } as Task;
 
       mockClient.tasks.createTask.mockResolvedValue(createdTask);
-      mockClient.tasks.updateTaskLabels.mockResolvedValue({});
+      mockClient.tasks.addLabelToTask.mockResolvedValue({});
       mockClient.tasks.getTask.mockResolvedValue({
         ...createdTask,
         labels: [
@@ -389,7 +399,7 @@ describe('TaskCreationService', () => {
       } as Task;
 
       mockClient.tasks.createTask.mockResolvedValue(createdTask);
-      mockClient.tasks.updateTaskLabels.mockResolvedValue({});
+      mockClient.tasks.addLabelToTask.mockResolvedValue({});
       mockClient.tasks.getTask.mockRejectedValue(new Error('Verification failed'));
 
       // Act
@@ -610,7 +620,7 @@ describe('TaskCreationService', () => {
       // Assert
       expect(result.success).toBe(true);
       expect(result.warnings).toBeUndefined();
-      expect(mockClient.tasks.updateTaskLabels).not.toHaveBeenCalled();
+      expect(mockClient.tasks.addLabelToTask).not.toHaveBeenCalled();
       expect(mockClient.tasks.bulkAssignUsersToTask).not.toHaveBeenCalled();
     });
 
@@ -700,7 +710,7 @@ describe('TaskCreationService', () => {
       } as Task;
 
       mockClient.tasks.createTask.mockResolvedValue(createdTask);
-      mockClient.tasks.updateTaskLabels.mockResolvedValue({});
+      mockClient.tasks.addLabelToTask.mockResolvedValue({});
       mockClient.tasks.getTask.mockResolvedValue(createdTask); // Simulate label verification failure
       mockClient.tasks.bulkAssignUsersToTask.mockResolvedValue({});
 

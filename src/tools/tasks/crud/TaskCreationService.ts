@@ -11,6 +11,7 @@ import { isAuthenticationError } from '../../../utils/auth-error-handler';
 import { withRetry, RETRY_CONFIG } from '../../../utils/retry';
 import { transformApiError, handleFetchError } from '../../../utils/error-handler';
 import { sanitizeString } from '../../../utils/validation';
+import { addLabelsToTaskAdditive } from '../labels';
 import { AUTH_ERROR_MESSAGES } from '../constants';
 import { validateDateString, validateId, convertRepeatConfiguration } from '../validation';
 import { createTaskResponse } from './TaskResponseFormatter';
@@ -179,15 +180,9 @@ export async function createTask(args: CreateTaskArgs): Promise<{ content: Array
  */
 async function addLabelsToTask(client: VikunjaClient, taskId: number, labelIds: number[]): Promise<void> {
   try {
-    await withRetry(
-      () => client.tasks.updateTaskLabels(taskId, {
-        label_ids: labelIds,
-      }),
-      {
-        ...RETRY_CONFIG.AUTH_ERRORS,
-        shouldRetry: (error) => isAuthenticationError(error)
-      }
-    );
+    // The task was just created, so there is nothing to preserve: `currentLabelIds: []`
+    // skips the read. See addLabelsToTaskAdditive for why the bulk endpoint is avoided.
+    await addLabelsToTaskAdditive(client, taskId, labelIds, { currentLabelIds: [] });
   } catch (labelError) {
     // Check if it's an auth error after retries
     if (isAuthenticationError(labelError)) {
