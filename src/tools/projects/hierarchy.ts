@@ -9,6 +9,7 @@ import { getClientFromContext } from '../../client';
 import { transformApiError, handleStatusCodeError } from '../../utils/error-handler';
 import { validateId, validateMoveConstraints } from './validation';
 import { createProjectResponse, createProjectTreeResponse, createBreadcrumbResponse } from './response-formatter';
+import { fullProjectPayload } from './crud';
 import { formatAorpAsMarkdown } from '../../utils/response-factory';
 
 // MCP response type
@@ -317,12 +318,21 @@ export async function moveProject(
       }
     }
 
-    // Perform the move
-    const updateData: { parent_project_id?: number } = {};
-    if (parentProjectId !== undefined) {
-      updateData.parent_project_id = parentProjectId;
-    }
-    const updatedProject = await client.projects.updateProject(id, updateData as Project);
+    // Perform the move.
+    // Vikunja's update is not a PATCH: sending only {parent_project_id} stored every
+    // other field as its zero value, so moving a project wiped its title, description,
+    // colour and identifier. Resend the whole project with the new parent on top; see
+    // `fullProjectPayload`.
+    //
+    // Note the explicit 0: moving to the root has to be stated, because the payload now
+    // starts from the project's current state and would otherwise keep the old parent.
+    const updateData: Record<string, unknown> = {
+      parent_project_id: parentProjectId ?? 0,
+    };
+    const updatedProject = await client.projects.updateProject(
+      id,
+      fullProjectPayload(currentProject, updateData)
+    );
 
     const parentInfo = parentProjectId
       ? ` to parent project ${parentProjectId}`

@@ -440,9 +440,20 @@ describe('Projects Tool', () => {
         title: 'Updated Title',
       });
 
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
-        title: 'Updated Title',
-      });
+      // FORK 2026-08-01: el cuerpo ya no lleva solo el campo cambiado. El update de
+      // Vikunja no es un PATCH: lo omitido se guardaba a cero y cambiar el título
+      // borraba identifier y hex_color (medido contra v2.4.0). Se reenvía el proyecto
+      // entero con el cambio encima; ver `payloadCompleto` en crud.ts.
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({
+          title: 'Updated Title',
+          identifier: 'TEST',
+          hex_color: '#4287f5',
+          description: 'Test Description',
+          position: 1,
+        }),
+      );
       expect(result.content[0].type).toBe('text');
       const markdown = result.content[0].text;
       const parsed = parseMarkdown(markdown);
@@ -535,9 +546,16 @@ describe('Projects Tool', () => {
 
         for (const { input, expected } of validColors) {
           await callTool('update', { id: 1, hexColor: input });
-          expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
-            hex_color: expected,
-          });
+          // FORK 2026-08-01: junto al color normalizado viaja el resto del proyecto,
+          // porque los campos omitidos se guardaban a cero (ver `payloadCompleto`).
+          expect(mockClient.projects.updateProject).toHaveBeenCalledWith(
+            1,
+            expect.objectContaining({
+              hex_color: expected,
+              title: 'Test Project',
+              identifier: 'TEST',
+            }),
+          );
         }
       });
 
@@ -620,10 +638,18 @@ describe('Projects Tool', () => {
       const result = await callTool('archive', { id: 1 });
 
       expect(mockClient.projects.getProject).toHaveBeenCalledWith(1);
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
-        title: 'Test Project',
-        is_archived: true
-      });
+      // The archive payload now carries the project's existing fields. Asserting only
+      // {title, is_archived} was asserting the bug: every omitted field came back as its
+      // zero value, so archiving a sub-project detached it from its parent and dropped
+      // its description, colour and identifier.
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1,
+        expect.objectContaining({
+          title: 'Test Project',
+          is_archived: true,
+          identifier: 'TEST',
+          hex_color: '#4287f5',
+          description: 'Test Description',
+        }));
       expect(result.content[0].type).toBe('text');
       const markdown = result.content[0].text;
       const parsed = parseMarkdown(markdown);
@@ -697,10 +723,18 @@ describe('Projects Tool', () => {
       const result = await callTool('unarchive', { id: 1 });
 
       expect(mockClient.projects.getProject).toHaveBeenCalledWith(1);
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
-        title: 'Test Project',
-        is_archived: false
-      });
+      // The archive payload now carries the project's existing fields. Asserting only
+      // {title, is_archived} was asserting the bug: every omitted field came back as its
+      // zero value, so archiving a sub-project detached it from its parent and dropped
+      // its description, colour and identifier.
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1,
+        expect.objectContaining({
+          title: 'Test Project',
+          is_archived: false,
+          identifier: 'TEST',
+          hex_color: '#4287f5',
+          description: 'Test Description',
+        }));
       expect(result.content[0].type).toBe('text');
       const markdown = result.content[0].text;
       const parsed = parseMarkdown(markdown);
