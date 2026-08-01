@@ -9,6 +9,7 @@ import { logger } from '../../../utils/logger';
 import { formatAorpAsMarkdown } from '../../../utils/response-factory';
 import { isAuthenticationError } from '../../../utils/auth-error-handler';
 import { withRetry, RETRY_CONFIG } from '../../../utils/retry';
+import { addLabelsToTaskAdditive } from '../labels';
 import { BatchProcessorFactory } from './index';
 import { AUTH_ERROR_MESSAGES } from '../constants';
 import { applyFieldUpdate } from '../validation';
@@ -84,15 +85,11 @@ export const bulkOperationErrorHandler = {
     }
 
     if (args.field === 'labels' && Array.isArray(args.value)) {
-      await withRetry(
-        () => client.tasks.updateTaskLabels(taskId, {
-          label_ids: args.value as number[],
-        }),
-        {
-          ...RETRY_CONFIG.AUTH_ERRORS,
-          shouldRetry: (error) => isAuthenticationError(error)
-        }
-      );
+      // Same as the single-task update and bulk-operations-simplified: the bulk
+      // `updateTaskLabels` cleared each task's labels and applied none of the requested
+      // ones. New semantics: ADD on top of what the task already has, one individual call
+      // per label.
+      await addLabelsToTaskAdditive(client, taskId, args.value as number[]);
     }
   },
 

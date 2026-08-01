@@ -39,6 +39,7 @@ describe('Tasks CRUD - Edge Cases and Defensive Programming', () => {
         updateTask: jest.fn(),
         deleteTask: jest.fn(),
         updateTaskLabels: jest.fn(),
+        addLabelToTask: jest.fn().mockResolvedValue({}),
         bulkAssignUsersToTask: jest.fn(),
         removeUserFromTask: jest.fn(),
       },
@@ -139,7 +140,7 @@ describe('Tasks CRUD - Edge Cases and Defensive Programming', () => {
       });
 
       // Empty arrays should not trigger label/assignee operations
-      expect(mockClient.tasks.updateTaskLabels).not.toHaveBeenCalled();
+      expect(mockClient.tasks.addLabelToTask).not.toHaveBeenCalled();
       expect(mockClient.tasks.bulkAssignUsersToTask).not.toHaveBeenCalled();
 
       const markdown = result.content[0].text;
@@ -159,7 +160,7 @@ describe('Tasks CRUD - Edge Cases and Defensive Programming', () => {
       });
 
       // Should not attempt label operations without task ID
-      expect(mockClient.tasks.updateTaskLabels).not.toHaveBeenCalled();
+      expect(mockClient.tasks.addLabelToTask).not.toHaveBeenCalled();
       expect(mockClient.tasks.getTask).not.toHaveBeenCalled();
 
       const markdown = result.content[0].text;
@@ -512,9 +513,10 @@ describe('Tasks CRUD - Edge Cases and Defensive Programming', () => {
       const createdTask = { id: 1, title: 'Test Task', project_id: 1 };
       mockClient.tasks.createTask.mockResolvedValue(createdTask);
       
-      // Mock label assignment failure
+      // Mock label assignment failure. Labels go through the individual endpoint now:
+      // the bulk one discards `label_ids` and clears the task's labels instead.
       const labelError = new Error('Label assignment failed');
-      mockClient.tasks.updateTaskLabels.mockRejectedValue(labelError);
+      mockClient.tasks.addLabelToTask.mockRejectedValue(labelError);
       
       // Mock failed rollback
       const deleteError = new Error('Delete failed');

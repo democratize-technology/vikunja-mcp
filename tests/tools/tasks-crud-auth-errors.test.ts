@@ -35,6 +35,9 @@ jest.mock('../../src/utils/retry', () => {
         maxRetries: 3,
       },
     },
+    // FORK 2026-08-01: etiquetas y asignados ya pasan su propio circuitBreakerName;
+    // sin estas constantes el mock parcial las dejaba en undefined y reventaba.
+    CIRCUIT_BREAKER_NAMES: actual.CIRCUIT_BREAKER_NAMES,
     // Preserve the real circuit breaker registry for test isolation
     circuitBreakerRegistry: actual.circuitBreakerRegistry,
   };
@@ -75,6 +78,9 @@ describe('Tasks CRUD - Authentication Error Handling', () => {
         updateTask: jest.fn(),
         deleteTask: jest.fn(),
         updateTaskLabels: jest.fn(),
+        // FORK 2026-08-01: las etiquetas se aplican una a una con PUT /tasks/{id}/labels
+        // (el bulk `updateTaskLabels` borraba las existentes y no aplicaba las pedidas).
+        addLabelToTask: jest.fn(),
         bulkAssignUsersToTask: jest.fn(),
         removeUserFromTask: jest.fn(),
       },
@@ -91,7 +97,7 @@ describe('Tasks CRUD - Authentication Error Handling', () => {
       
       // Mock label assignment failure with 401 auth error
       const authError = createAuthError(401, 'Unauthorized to assign labels');
-      mockClient.tasks.updateTaskLabels.mockRejectedValue(authError);
+      mockClient.tasks.addLabelToTask.mockRejectedValue(authError);
       
       // Mock successful task deletion for rollback
       mockClient.tasks.deleteTask.mockResolvedValue(undefined);
@@ -128,7 +134,7 @@ describe('Tasks CRUD - Authentication Error Handling', () => {
       
       // Mock label assignment failure with 403 Axios-style auth error
       const authError = createAxiosAuthError(403, 'Forbidden to assign labels');
-      mockClient.tasks.updateTaskLabels.mockRejectedValue(authError);
+      mockClient.tasks.addLabelToTask.mockRejectedValue(authError);
       
       // Mock successful task deletion for rollback
       mockClient.tasks.deleteTask.mockResolvedValue(undefined);
@@ -149,7 +155,7 @@ describe('Tasks CRUD - Authentication Error Handling', () => {
       // Mock successful task creation and label assignment
       const createdTask = { id: 1, title: 'Test Task', project_id: 1 };
       mockClient.tasks.createTask.mockResolvedValue(createdTask);
-      mockClient.tasks.updateTaskLabels.mockResolvedValue(undefined);
+      mockClient.tasks.addLabelToTask.mockResolvedValue(undefined);
       
       // Mock assignee assignment failure with 401 auth error
       const authError = createAuthError(401, 'Unauthorized to assign users');
@@ -230,7 +236,7 @@ describe('Tasks CRUD - Authentication Error Handling', () => {
       
       // Mock label update failure with 401 auth error
       const authError = createAuthError(401, 'Unauthorized to update labels');
-      mockClient.tasks.updateTaskLabels.mockRejectedValue(authError);
+      mockClient.tasks.addLabelToTask.mockRejectedValue(authError);
 
       await expect(
         updateTask({
@@ -260,7 +266,7 @@ describe('Tasks CRUD - Authentication Error Handling', () => {
       
       // Mock label update failure with 403 Axios-style auth error
       const authError = createAxiosAuthError(403, 'Forbidden to update labels');
-      mockClient.tasks.updateTaskLabels.mockRejectedValue(authError);
+      mockClient.tasks.addLabelToTask.mockRejectedValue(authError);
 
       await expect(
         updateTask({
@@ -396,7 +402,7 @@ describe('Tasks CRUD - Authentication Error Handling', () => {
       
       // Mock label assignment failure with non-auth error
       const nonAuthError = new Error('Network timeout');
-      mockClient.tasks.updateTaskLabels.mockRejectedValue(nonAuthError);
+      mockClient.tasks.addLabelToTask.mockRejectedValue(nonAuthError);
       
       // Mock successful task deletion for rollback
       mockClient.tasks.deleteTask.mockResolvedValue(undefined);
@@ -429,7 +435,7 @@ describe('Tasks CRUD - Authentication Error Handling', () => {
       
       // Mock label update failure with non-auth error
       const nonAuthError = new Error('Database connection failed');
-      mockClient.tasks.updateTaskLabels.mockRejectedValue(nonAuthError);
+      mockClient.tasks.addLabelToTask.mockRejectedValue(nonAuthError);
 
       await expect(
         updateTask({
@@ -454,7 +460,7 @@ describe('Tasks CRUD - Authentication Error Handling', () => {
       });
 
       // Verify no label operations were attempted due to missing task ID
-      expect(mockClient.tasks.updateTaskLabels).not.toHaveBeenCalled();
+      expect(mockClient.tasks.addLabelToTask).not.toHaveBeenCalled();
       // Verify no deleteTask call was made since there's no ID
       expect(mockClient.tasks.deleteTask).not.toHaveBeenCalled();
 

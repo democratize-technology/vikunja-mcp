@@ -39,6 +39,8 @@ describe('Tasks CRUD - Final Coverage', () => {
         updateTask: jest.fn(),
         deleteTask: jest.fn(),
         updateTaskLabels: jest.fn(),
+        // FORK 2026-08-01: las etiquetas se aplican con PUT /tasks/{id}/labels, una a una.
+        addLabelToTask: jest.fn(),
         bulkAssignUsersToTask: jest.fn(),
         removeUserFromTask: jest.fn(),
       },
@@ -281,9 +283,11 @@ describe('Tasks CRUD - Final Coverage', () => {
 
       mockClient.tasks.getTask
         .mockResolvedValueOnce(mockTask) // Initial fetch
-        .mockResolvedValueOnce(updatedTask); // Final fetch
+        // FORK 2026-08-01: el resto de lecturas (etiquetas actuales, asignados actuales y
+        // fetch final) devuelven la tarea ya actualizada.
+        .mockResolvedValue(updatedTask);
       mockClient.tasks.updateTask.mockResolvedValue(updatedTask);
-      mockClient.tasks.updateTaskLabels.mockResolvedValue(undefined);
+      mockClient.tasks.addLabelToTask.mockResolvedValue(undefined);
       mockClient.tasks.bulkAssignUsersToTask.mockResolvedValue(undefined);
 
       const result = await updateTask({

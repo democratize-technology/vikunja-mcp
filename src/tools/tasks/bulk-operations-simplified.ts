@@ -6,6 +6,7 @@
 import { MCPError, ErrorCode, createStandardResponse, getClientFromContext, logger, isAuthenticationError, RETRY_CONFIG, transformApiError, handleFetchError } from '../../index';
 import type { Assignee } from '../../types';
 import { withRetry } from '../../utils/retry';
+import { addLabelsToTaskAdditive } from './labels';
 import { BatchProcessor } from '../../utils/performance/batch-processor';
 import type { Task } from 'node-vikunja';
 import { convertRepeatConfiguration, applyFieldUpdate } from './validation';
@@ -79,7 +80,11 @@ export async function bulkUpdateTasks(args: BulkUpdateArgs): Promise<{ content: 
           }
         }
         if (args.field === 'labels' && Array.isArray(args.value)) {
-          await withRetry(() => client.tasks.updateTaskLabels(taskId, { label_ids: args.value as number[] }), { ...RETRY_CONFIG.AUTH_ERRORS, shouldRetry: isAuthenticationError });
+          // On this path the damage was multiplied by N tasks: the bulk `updateTaskLabels`
+          // (whose `{label_ids}` payload Vikunja discards) cleared the labels of EVERY task
+          // in the batch and applied none of the requested ones. Same semantics as the
+          // single-task update now: add, never remove.
+          await addLabelsToTaskAdditive(client, taskId, args.value as number[]);
         }
         return updated;
       });
@@ -100,6 +105,22 @@ export async function bulkUpdateTasks(args: BulkUpdateArgs): Promise<{ content: 
 
     try {
       if (!args.field) throw new MCPError(ErrorCode.VALIDATION_ERROR, 'Field required');
+
+      // RELATION fields do not go through the bulk endpoint.
+      //
+      // `POST /tasks/bulk` only knows how to set scalar task fields. For `labels` or
+      // `assignees` it returns a perfectly valid-looking array of tasks WITHOUT having
+      // touched the relation, and the check further down does not catch it because it only
+      // verifies the value of priority/done/due_date/project_id. The result was
+      // "Successfully updated N tasks" without a single label having been applied.
+      //
+      // These fields now go straight to the per-task path, where the correct logic lives
+      // (read the state, then add via `addLabelsToTaskAdditive`). The saving of one bulk
+      // call is lost, but that call was not doing the work — it was only claiming to.
+      if (args.field === 'labels' || args.field === 'assignees') {
+        return await updateWithFallback();
+      }
+
       const bulkOp = { task_ids: taskIds, field: args.field, value: args.value };
       if (args.field === 'repeat_mode' && typeof args.value === 'string') {
         bulkOp.value = REPEAT_MODE_MAP[args.value] ?? args.value;
@@ -219,7 +240,10 @@ export async function bulkCreateTasks(args: BulkCreateArgs): Promise<{ content: 
 
         try {
           const labels = t.labels;
-          if (labels && labels.length > 0) await withRetry(() => client.tasks.updateTaskLabels(createdId, { label_ids: labels }), { maxRetries: RETRY_CONFIG.AUTH_ERRORS.maxRetries ?? 3, timeout: (RETRY_CONFIG.AUTH_ERRORS.initialDelay ?? 1000) + (RETRY_CONFIG.AUTH_ERRORS.maxDelay ?? 10000), shouldRetry: isAuthenticationError });
+          // Same fix as the single create/update paths: the bulk label call applied
+          // NOTHING (its payload is discarded by Vikunja). The task was just created, so
+          // its current set is empty and there is no need to read it.
+          if (labels && labels.length > 0) await addLabelsToTaskAdditive(client, createdId, labels, { currentLabelIds: [] });
           const assignees = t.assignees;
           if (assignees && assignees.length > 0) {
             try {

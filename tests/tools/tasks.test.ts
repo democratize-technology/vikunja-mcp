@@ -122,6 +122,9 @@ describe('Tasks Tool', () => {
         getTaskComments: jest.fn(),
         createTaskComment: jest.fn(),
         updateTaskLabels: jest.fn(),
+        // FORK 2026-08-01: las etiquetas se aplican una a una con PUT /tasks/{id}/labels.
+        // El bulk `updateTaskLabels` borraba las que ya tenía la tarea (incidente 331).
+        addLabelToTask: jest.fn(),
         bulkAssignUsersToTask: jest.fn(),
         removeUserFromTask: jest.fn(),
         bulkUpdateTasks: jest.fn(),
@@ -381,7 +384,8 @@ describe('Tasks Tool', () => {
 
       mockClient.tasks.createTask.mockResolvedValue({ ...mockTask, id: 1 });
       mockClient.tasks.getTask.mockResolvedValue({ ...mockTask, ...fullTask });
-      mockClient.tasks.updateTaskLabels.mockResolvedValue(undefined);
+      // FORK 2026-08-01: la creación aplica etiquetas con PUT /tasks/{id}/labels.
+      mockClient.tasks.addLabelToTask.mockResolvedValue(undefined);
       mockClient.tasks.bulkAssignUsersToTask.mockResolvedValue(undefined);
 
       await callTool('create', fullTask);
@@ -843,17 +847,24 @@ describe('Tasks Tool', () => {
 
       mockClient.tasks.getTask
         .mockResolvedValueOnce(mockTask)
-        .mockResolvedValueOnce(taskWithLabels);
+        // FORK: la lectura de etiquetas actuales + el fetch final devuelven la tarea con
+        // la etiqueta 1 ya puesta, así que solo debe pedirse la 2 (semántica de SUMA).
+        .mockResolvedValue(taskWithLabels);
       mockClient.tasks.updateTask.mockResolvedValue(taskWithLabels);
+      mockClient.tasks.addLabelToTask.mockResolvedValue({});
 
       await callTool('update', {
         id: 1,
         labels: [1, 2],
       });
 
-      // Labels are updated via updateTaskLabels
-      expect(mockClient.tasks.updateTaskLabels).toHaveBeenCalledWith(1, {
-        label_ids: [1, 2],
+      // FORK 2026-08-01: una llamada individual por etiqueta que FALTE, nunca el bulk
+      // (que borraba el conjunto entero — incidente de la tarea 331).
+      expect(mockClient.tasks.updateTaskLabels).not.toHaveBeenCalled();
+      expect(mockClient.tasks.addLabelToTask).toHaveBeenCalledTimes(1);
+      expect(mockClient.tasks.addLabelToTask).toHaveBeenCalledWith(1, {
+        task_id: 1,
+        label_id: 2,
       });
     });
 
@@ -2068,11 +2079,14 @@ describe('Tasks Tool', () => {
       const aorpStatus = parsed.getAorpStatus();
       expect(aorpStatus.type).toBe('success');
       expect(markdown).toContain('Successfully updated 2 tasks');
-      expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
-        task_ids: [1, 2],
-        field: 'assignees',
-        value: [1, 2],
-      });
+      // FORK 2026-08-01: los campos de RELACIÓN ya NO pasan por `POST /tasks/bulk`.
+      // Ese endpoint solo fija campos escalares: con assignees/labels devolvía un array
+      // de tareas de aspecto válido SIN tocar la relación, y la verificación posterior no
+      // lo detectaba (solo comprueba priority/done/due_date/project_id), así que se
+      // anunciaba «Successfully updated N tasks» sin haber aplicado nada. Ahora se va
+      // directo a la ruta por tarea, que sí aplica de verdad.
+      expect(mockClient.tasks.bulkUpdateTasks).not.toHaveBeenCalled();
+      expect(mockClient.tasks.updateTask).toHaveBeenCalled();
     });
 
     it('should handle bulk update for labels field', async () => {
@@ -2090,11 +2104,14 @@ describe('Tasks Tool', () => {
       const aorpStatus = parsed.getAorpStatus();
       expect(aorpStatus.type).toBe('success');
       expect(markdown).toContain('Successfully updated 2 tasks');
-      expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
-        task_ids: [1, 2],
-        field: 'labels',
-        value: [1, 2, 3],
-      });
+      // FORK 2026-08-01: los campos de RELACIÓN ya NO pasan por `POST /tasks/bulk`.
+      // Ese endpoint solo fija campos escalares: con assignees/labels devolvía un array
+      // de tareas de aspecto válido SIN tocar la relación, y la verificación posterior no
+      // lo detectaba (solo comprueba priority/done/due_date/project_id), así que se
+      // anunciaba «Successfully updated N tasks» sin haber aplicado nada. Ahora se va
+      // directo a la ruta por tarea, que sí aplica de verdad.
+      expect(mockClient.tasks.bulkUpdateTasks).not.toHaveBeenCalled();
+      expect(mockClient.tasks.updateTask).toHaveBeenCalled();
     });
 
     it('should handle bulk update for due_date field', async () => {
@@ -2181,27 +2198,31 @@ describe('Tasks Tool', () => {
     });
 
     it('should handle non-auth errors in assignee updates during bulk-update', async () => {
-      // Mock bulk API success
+      // FORK 2026-08-01 — este test afirmaba un ENGAÑO, y ahora afirma lo contrario.
+      //
+      // Antes: al pedir un bulk-update de `assignees`, el endpoint masivo devolvía
+      // `{message:'Tasks updated successfully'}` (no un array de tareas). El código no
+      // encontraba tareas actualizadas, no marcaba fallback… y caía en una rama que
+      // simplemente RELEÍA las tareas y anunciaba «Successfully updated 1 tasks». Los
+      // asignados no se intentaban siquiera, así que el fallo de
+      // `bulkAssignUsersToTask` daba igual: por eso este test veía «success».
+      //
+      // Ahora los campos de relación van directos a la ruta por tarea, que sí los
+      // aplica de verdad. Con una sola tarea cuyo asignado falla, no se ha actualizado
+      // nada — y decirlo es lo correcto. Un «éxito» aquí sería mentir.
       mockClient.tasks.bulkUpdateTasks.mockResolvedValue({ message: 'Tasks updated successfully' });
 
-      // Mock assignee operations to fail
       mockClient.tasks.getTask
         .mockResolvedValueOnce({ ...mockTask, id: 1, assignees: [] })
         .mockResolvedValueOnce({ ...mockTask, id: 1, assignees: [] });
       mockClient.tasks.bulkAssignUsersToTask.mockRejectedValue(new Error('Invalid user ID'));
 
-      const result = await callTool('bulk-update', {
-        taskIds: [1],
-        field: 'assignees',
-        value: [999],
-      });
+      await expect(
+        callTool('bulk-update', { taskIds: [1], field: 'assignees', value: [999] }),
+      ).rejects.toThrow(/Could not update any tasks/);
 
-      // The bulk update should succeed but warn about assignee failures
-      const markdown = result.content[0].text;
-      const parsed = parseMarkdown(markdown);
-      const aorpStatus = parsed.getAorpStatus();
-      expect(aorpStatus.type).toBe('success');
-      expect(markdown).toContain('Successfully updated 1 tasks');
+      // Y el endpoint masivo ni se intenta para campos de relación.
+      expect(mockClient.tasks.bulkUpdateTasks).not.toHaveBeenCalled();
     });
 
     it('should handle assignee removal failures during bulk update', async () => {

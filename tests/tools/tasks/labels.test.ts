@@ -29,14 +29,19 @@ describe('Label operations', () => {
 
   describe('applyLabels', () => {
     it('should apply labels to a task successfully', async () => {
-      const mockTask = {
-        id: 1,
-        title: 'Test Task',
-        labels: [{ id: 1, title: 'research', hex_color: '3498db' }],
-      };
-
+      // FORK 2026-08-01: `applyLabels` lee primero las etiquetas actuales para pedir solo
+      // las que falten, así que el mock tiene que devolver el estado ANTES (sin la
+      // etiqueta) y solo después el estado ya con ella. El mock anterior devolvía siempre
+      // la tarea CON la etiqueta puesta, lo que ahora significa «ya está» y por tanto
+      // no hay nada que añadir.
       mockClient.tasks.addLabelToTask.mockResolvedValue({});
-      mockClient.tasks.getTask.mockResolvedValue(mockTask);
+      mockClient.tasks.getTask
+        .mockResolvedValueOnce({ id: 1, title: 'Test Task', labels: [] })
+        .mockResolvedValue({
+          id: 1,
+          title: 'Test Task',
+          labels: [{ id: 1, title: 'research', hex_color: '3498db' }],
+        });
 
       const result = await applyLabels({ id: 1, labels: [1] });
 
@@ -46,6 +51,24 @@ describe('Label operations', () => {
       });
       expect(mockClient.tasks.getTask).toHaveBeenCalledWith(1);
       expect(result.content[0].text).toContain('Label applied to task successfully');
+    });
+
+    it('no vuelve a pedir una etiqueta que la tarea YA tiene (y no falla por ello)', async () => {
+      // Antes se pedía a ciegas: Vikunja devuelve 400 «This label already exists on the
+      // task» y el bucle lanzaba, así que `apply-label [2,4]` con la 2 ya puesta abortaba
+      // y la 4 no se aplicaba nunca. Reproducido contra v2.4.0 el 2026-08-01.
+      mockClient.tasks.addLabelToTask.mockResolvedValue({});
+      mockClient.tasks.getTask.mockResolvedValue({
+        id: 1,
+        title: 'Test Task',
+        labels: [{ id: 2, title: 'en-curso' }],
+      });
+
+      await expect(applyLabels({ id: 1, labels: [2, 4] })).resolves.toBeDefined();
+
+      // Solo se pide la que faltaba…
+      expect(mockClient.tasks.addLabelToTask).toHaveBeenCalledTimes(1);
+      expect(mockClient.tasks.addLabelToTask).toHaveBeenCalledWith(1, { task_id: 1, label_id: 4 });
     });
 
     it('should throw error if task id is missing', async () => {

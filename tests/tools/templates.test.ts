@@ -97,7 +97,12 @@ describe('Templates Tool', () => {
       tasks: {
         getProjectTasks: jest.fn(),
         createTask: jest.fn(),
+        // FORK 2026-08-01: las plantillas aplican etiquetas con el endpoint INDIVIDUAL.
+        // `updateTaskLabels` (el bulk) se conserva en el mock solo por si algún test
+        // antiguo lo espera; el camino vivo es `addLabelToTask`.
         updateTaskLabels: jest.fn(),
+        addLabelToTask: jest.fn().mockResolvedValue({}),
+        getTask: jest.fn().mockResolvedValue({ id: 0, labels: [] }),
       },
     } as any;
 
@@ -1171,8 +1176,13 @@ describe('Templates Tool', () => {
         projectName: 'Test Project',
       });
 
-      // Should use 0 as fallback for null task ID
-      expect(mockClient.tasks.updateTaskLabels).toHaveBeenCalledWith(0, { label_ids: [1, 2] });
+      // Should use 0 as fallback for null task ID.
+      // FORK 2026-08-01: las etiquetas se aplican una a una por el endpoint individual, no
+      // por el bulk `updateTaskLabels({label_ids})`, que contra v2.4.0 responde éxito sin
+      // aplicar nada. La tarea es nueva, así que se pasa `currentLabelIds: []` y no hay
+      // GET previo: se piden las dos directamente.
+      expect(mockClient.tasks.addLabelToTask).toHaveBeenCalledWith(0, { task_id: 0, label_id: 1 });
+      expect(mockClient.tasks.addLabelToTask).toHaveBeenCalledWith(0, { task_id: 0, label_id: 2 });
     });
 
     it('should handle variable names with regex special characters', async () => {

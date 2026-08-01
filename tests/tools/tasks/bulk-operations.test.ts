@@ -26,6 +26,7 @@ describe('Bulk operations', () => {
       bulkAssignUsersToTask: jest.fn(),
       removeUserFromTask: jest.fn(),
       updateTaskLabels: jest.fn(),
+      addLabelToTask: jest.fn().mockResolvedValue({}),
     },
   };
 
@@ -523,8 +524,11 @@ describe('Bulk operations', () => {
           }]
         });
 
-        expect(mockClient.tasks.updateTaskLabels).toHaveBeenCalledWith(1, {
-          label_ids: [1],
+        // Labels go through the individual endpoint now: the bulk route discards
+        // `label_ids` and ends up clearing the task's labels instead of setting them.
+        expect(mockClient.tasks.addLabelToTask).toHaveBeenCalledWith(1, {
+          task_id: 1,
+          label_id: 1,
         });
         expect(mockClient.tasks.bulkAssignUsersToTask).toHaveBeenCalledWith(1, {
           user_ids: [1],
