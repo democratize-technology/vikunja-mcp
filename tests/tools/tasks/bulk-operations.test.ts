@@ -502,6 +502,37 @@ describe('Bulk operations', () => {
         expect(markdown).toContain('**count:** 1');
       });
 
+      it('should execute task creates serially', async () => {
+        let activeCreates = 0;
+        let maxActiveCreates = 0;
+        let nextId = 1;
+
+        mockClient.tasks.createTask.mockImplementation(async (projectId, task) => {
+          activeCreates++;
+          maxActiveCreates = Math.max(maxActiveCreates, activeCreates);
+          await new Promise<void>(resolve => setImmediate(resolve));
+          activeCreates--;
+          return { ...task, id: nextId++, project_id: projectId };
+        });
+        mockClient.tasks.getTask.mockImplementation(async id => ({
+          id,
+          title: `Task ${id}`,
+          project_id: 1,
+        }));
+
+        await bulkCreateTasks({
+          projectId: 1,
+          tasks: [
+            { title: 'Task 1' },
+            { title: 'Task 2' },
+            { title: 'Task 3' },
+          ],
+        });
+
+        expect(mockClient.tasks.createTask).toHaveBeenCalledTimes(3);
+        expect(maxActiveCreates).toBe(1);
+      });
+
       it('should handle labels and assignees', async () => {
         const mockTask = { id: 1, title: 'Test Task', project_id: 1 };
 

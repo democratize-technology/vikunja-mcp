@@ -63,6 +63,29 @@ describe('VikunjaClientFactory', () => {
       expect(mockAuthManager.getSession).toHaveBeenCalledTimes(1);
     });
 
+    it('should configure the current all-tasks route on new clients', async () => {
+      const request = jest.fn<() => Promise<unknown[]>>().mockResolvedValue([]);
+      mockVikunjaClientConstructor.mockImplementationOnce(() => ({
+        tasks: { request, getAllTasks: jest.fn() },
+        projects: {},
+        users: {},
+        labels: {},
+        teams: {},
+        webhooks: {},
+      }) as any);
+      mockAuthManager.getSession.mockReturnValue({
+        apiUrl: 'https://test.vikunja.com',
+        apiToken: 'test-token-123',
+      });
+
+      const client = factory.getClient();
+      await client.tasks.getAllTasks({ page: 3 });
+
+      expect(request).toHaveBeenCalledWith('/tasks', 'GET', undefined, {
+        params: { page: 3 },
+      });
+    });
+
     it('should return cached client for same session', () => {
       const session = {
         apiUrl: 'https://test.vikunja.com',

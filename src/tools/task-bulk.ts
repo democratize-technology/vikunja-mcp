@@ -12,6 +12,31 @@ import { MCPError, ErrorCode } from '../types';
 import { getClientFromContext, setGlobalClientFactory } from '../client';
 import { logger } from '../utils/logger';
 import { createAuthRequiredError } from '../utils/error-handler';
+import type { BulkCreateTaskData } from './tasks/bulk/BulkOperationValidator';
+
+type BulkCreateToolTask = {
+  title: string;
+  description?: string | undefined;
+  dueDate?: string | undefined;
+  priority?: number | undefined;
+  labels?: number[] | undefined;
+  assignees?: number[] | undefined;
+  repeatAfter?: number | undefined;
+  repeatMode?: 'day' | 'week' | 'month' | 'year' | undefined;
+};
+
+export function normalizeBulkCreateTasks(tasks: BulkCreateToolTask[]): BulkCreateTaskData[] {
+  return tasks.map(task => ({
+    title: task.title,
+    ...(task.description !== undefined && { description: task.description }),
+    ...(task.dueDate !== undefined && { dueDate: task.dueDate }),
+    ...(task.priority !== undefined && { priority: task.priority }),
+    ...(task.labels !== undefined && { labels: task.labels }),
+    ...(task.assignees !== undefined && { assignees: task.assignees }),
+    ...(task.repeatAfter !== undefined && { repeatAfter: task.repeatAfter }),
+    ...(task.repeatMode !== undefined && { repeatMode: task.repeatMode }),
+  }));
+}
 
 /**
  * Register task bulk operations tool
@@ -70,22 +95,9 @@ export function registerTaskBulkTool(
             if (!args.projectId) {
               throw new MCPError(ErrorCode.VALIDATION_ERROR, 'projectId is required for bulk create operations');
             }
-            // Filter out undefined values from tasks to satisfy exactOptionalPropertyTypes
-            const filteredTasks = (args.tasks || []).map(task => {
-              const filteredTask: { title: string; description?: string; due_date?: string; priority?: number; labels?: number[]; assignees?: number[]; repeat_after?: number; repeat_mode?: 'day' | 'week' | 'month' | 'year' } = { title: task.title };
-              if (task.description !== undefined) filteredTask.description = task.description;
-              if (task.dueDate !== undefined) filteredTask.due_date = task.dueDate;
-              if (task.priority !== undefined) filteredTask.priority = task.priority;
-              if (task.labels !== undefined) filteredTask.labels = task.labels;
-              if (task.assignees !== undefined) filteredTask.assignees = task.assignees;
-              if (task.repeatAfter !== undefined) filteredTask.repeat_after = task.repeatAfter;
-              if (task.repeatMode !== undefined) filteredTask.repeat_mode = task.repeatMode;
-              return filteredTask;
-            });
-
             const filteredArgs = {
               projectId: args.projectId,
-              tasks: filteredTasks
+              tasks: normalizeBulkCreateTasks(args.tasks || []),
             };
             return bulkCreateTasks(filteredArgs);
           }

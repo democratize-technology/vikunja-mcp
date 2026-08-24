@@ -19,7 +19,9 @@ import type { BulkUpdateArgs, BulkDeleteArgs, BulkCreateArgs, BulkCreateTaskData
 const processors = {
   update: new BatchProcessor({ maxConcurrency: 5, batchSize: 10, enableMetrics: true, batchDelay: 0 }),
   delete: new BatchProcessor({ maxConcurrency: 3, batchSize: 5, enableMetrics: true, batchDelay: 100 }),
-  create: new BatchProcessor({ maxConcurrency: 8, batchSize: 15, enableMetrics: true, batchDelay: 0 }),
+  // Vikunja allocates a per-project task index during each create. Parallel
+  // creates can race on both PostgreSQL and SQLite, so task creation is serial.
+  create: new BatchProcessor({ maxConcurrency: 1, batchSize: 15, enableMetrics: true, batchDelay: 0 }),
 };
 
 // ==================== VALIDATION WRAPPERS ====================
