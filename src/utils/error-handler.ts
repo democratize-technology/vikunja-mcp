@@ -33,6 +33,31 @@ const SECURITY_PATTERNS = [
 ];
 
 /**
+ * Render a thrown value that is not an `Error` into a message fragment.
+ *
+ * Primitives render verbatim: a thrown string or bare status code is genuinely
+ * useful when debugging and says far more than "Unknown error". Output still
+ * passes through `sanitize()` afterwards.
+ *
+ * Objects deliberately do NOT. An upstream API can reject with an arbitrary
+ * payload, and lifting `.message` off it, or invoking its own `toString`, would
+ * pipe that payload straight into a user-visible MCP error. There is no safe
+ * subset to extract, so the whole value is dropped.
+ */
+function describeNonError(error: unknown): string {
+  switch (typeof error) {
+    case 'string':
+      return error;
+    case 'number':
+    case 'boolean':
+    case 'bigint':
+      return String(error);
+    default:
+      return 'Unknown error';
+  }
+}
+
+/**
  * Type-safe error handler that preserves security while reducing complexity
  */
 class SecureErrorHandler {
@@ -154,15 +179,7 @@ class SecureErrorHandler {
       );
     }
 
-    // For status code errors, convert non-Error objects to "Unknown error"
-    let message: string;
-    if (error instanceof Error) {
-      message = error.message;
-    } else if (typeof error === 'string') {
-      message = error;
-    } else {
-      message = 'Unknown error';
-    }
+    const message = error instanceof Error ? error.message : describeNonError(error);
 
     const sanitized = this.sanitize(message);
     return new MCPError(ErrorCode.API_ERROR, `Failed to ${operation}: ${sanitized}`);
@@ -176,26 +193,7 @@ class SecureErrorHandler {
       return error;
     }
 
-    let message: string;
-    if (error instanceof Error) {
-      message = error.message;
-    } else if (typeof error === 'string') {
-      message = error;
-    } else if (error === null || error === undefined) {
-      message = 'Unknown error';
-    } else if (typeof error === 'object' && Object.prototype.hasOwnProperty.call(error, 'message')) {
-      // Plain objects with message property
-      message = (error as { message: unknown }).message as string;
-    } else if (typeof error === 'object') {
-      // Plain objects without message property become "Unknown error"
-      message = 'Unknown error';
-    } else if (typeof error === 'number' || typeof error === 'boolean') {
-      // Handle primitives explicitly
-      message = String(error);
-    } else {
-      // Fallback for symbol, bigint, etc.
-      message = 'Unknown error';
-    }
+    const message = error instanceof Error ? error.message : describeNonError(error);
 
     const sanitized = this.sanitize(message);
 
