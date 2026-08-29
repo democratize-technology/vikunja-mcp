@@ -14,6 +14,10 @@
 
 import { AuthManager } from '../src/auth/AuthManager';
 import { createVikunjaClientFactory, setGlobalClientFactory, getClientFromContext } from '../src/client';
+import { updateTask } from '../src/tools/tasks/crud';
+import { bulkUpdateTasks } from '../src/tools/tasks/bulk-operations';
+import { createProject, updateProject, deleteProject } from '../src/tools/projects/crud';
+import { handleComment } from '../src/tools/tasks/comments';
 
 const url = process.env.VIKUNJA_URL;
 const token = process.env.VIKUNJA_API_TOKEN;
@@ -36,19 +40,20 @@ async function main(): Promise<void> {
   const factory = await createVikunjaClientFactory(authManager);
   if (factory) await setGlobalClientFactory(factory);
 
-  const { updateTask } = await import('../src/tools/tasks/crud');
-  const { bulkUpdateTasks } = await import('../src/tools/tasks/bulk-operations');
-  const { createProject, updateProject, deleteProject } = await import('../src/tools/projects/crud');
-  const { handleComment } = await import('../src/tools/tasks/comments');
-
   const client = await getClientFromContext();
 
   const stamp = process.env.ACCEPTANCE_STAMP ?? String(process.pid);
   const sourceTitle = `ZZ acceptance source ${stamp}`;
   const targetTitle = `ZZ acceptance target ${stamp}`;
 
-  await createProject({ title: sourceTitle, hexColor: '#ff8800' });
-  await createProject({ title: targetTitle, hexColor: '#0088ff' });
+  // Check 5 needs a project the mentioned user can read, and a Vikunja share usually sits on a
+  // parent rather than on the board itself, so the scratch projects can be created under one.
+  const parentRaw = process.env.ACCEPTANCE_PARENT_PROJECT_ID;
+  const parent = parentRaw ? Number(parentRaw) : undefined;
+  const parentArg = parent ? { parentProjectId: parent } : {};
+
+  await createProject({ title: sourceTitle, hexColor: '#ff8800', ...parentArg });
+  await createProject({ title: targetTitle, hexColor: '#0088ff', ...parentArg });
 
   const projects = (await client.projects.getProjects({ per_page: 1000 })) as unknown as Array<{
     id: number;

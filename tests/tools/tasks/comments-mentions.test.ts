@@ -26,6 +26,7 @@ describe('comment mentions', () => {
     },
     projects: {
       getProjectUsers: jest.fn(),
+      getProject: jest.fn(),
     },
   };
 
@@ -36,6 +37,7 @@ describe('comment mentions', () => {
     mockClient.projects.getProjectUsers.mockResolvedValue([
       { id: 3, username: 'jonisousa', name: 'Joni Sousa' },
     ]);
+    mockClient.projects.getProject.mockResolvedValue({ id: 17, parent_project_id: 0 });
     mockClient.tasks.createTaskComment.mockImplementation(async (_id: number, body: { comment: string }) => ({
       id: 1,
       comment: body.comment,
@@ -67,6 +69,7 @@ describe('comment mentions', () => {
     mockClient.projects.getProjectUsers.mockResolvedValue([
       { id: 3, username: 'jonisousa', name: 'Joni Sousa' },
     ]);
+    mockClient.projects.getProject.mockResolvedValue({ id: 17, parent_project_id: 0 });
 
     await expect(
       handleComment({ id: 42, comment: 'Ping @joni please.', mentions: ['joni'] }),
@@ -81,6 +84,26 @@ describe('comment mentions', () => {
     ).rejects.toThrow(/@jonisousa/);
 
     expect(mockClient.tasks.createTaskComment).not.toHaveBeenCalled();
+  });
+
+  it('resolves a user shared on a parent project, because access is inherited', async () => {
+    // Vikunja shares cascade to child projects, but /projects/{id}/users lists only the shares
+    // made on that project. Refusing a mention because the child does not repeat the parent's
+    // share would reject every valid mention on a nested board.
+    mockClient.projects.getProject.mockImplementation(async (id: number) =>
+      id === 17 ? { id: 17, parent_project_id: 13 } : { id: 13, parent_project_id: 0 },
+    );
+    mockClient.projects.getProjectUsers.mockImplementation(async (id: number) =>
+      id === 13 ? [{ id: 3, username: 'jonisousa', name: 'Joni Sousa' }] : [],
+    );
+
+    await handleComment({ id: 42, comment: 'Ready for @jonisousa.', mentions: ['jonisousa'] });
+
+    expect(mockClient.tasks.createTaskComment).toHaveBeenCalledWith(42, {
+      task_id: 42,
+      comment:
+        'Ready for <mention-user data-id="jonisousa" data-label="Joni Sousa" data-mention-suggestion-char="@"></mention-user>.',
+    });
   });
 
   it('leaves a comment without mentions exactly as written', async () => {

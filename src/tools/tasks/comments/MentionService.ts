@@ -33,6 +33,41 @@ function escapeForRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/**
+ * The users who can read a project, its own shares plus every share it inherits.
+ *
+ * Vikunja cascades a share down to child projects, but /projects/{id}/users lists only the shares
+ * made on that project. Checking the task's project alone would refuse every valid mention on a
+ * nested board, where the share usually sits on the parent.
+ */
+async function usersWhoCanRead(
+  client: Awaited<ReturnType<typeof getClientFromContext>>,
+  projectId: number,
+): Promise<ProjectUser[]> {
+  const found = new Map<string, ProjectUser>();
+  const visited = new Set<number>();
+  let current: number | undefined = projectId;
+
+  while (typeof current === 'number' && current > 0 && !visited.has(current)) {
+    visited.add(current);
+
+    try {
+      const shares = (await client.projects.getProjectUsers(current)) as unknown as ProjectUser[];
+      for (const user of shares ?? []) {
+        if (user.username && !found.has(user.username)) found.set(user.username, user);
+      }
+    } catch {
+      // A project whose shares cannot be read contributes nobody. It must not end the walk,
+      // because the share that matters may be further up.
+    }
+
+    const project = (await client.projects.getProject(current)) as { parent_project_id?: number } | undefined;
+    current = project?.parent_project_id;
+  }
+
+  return [...found.values()];
+}
+
 export function buildMentionElement(username: string, label: string): string {
   return (
     `<mention-user data-id="${escapeAttribute(username)}" ` +
@@ -66,26 +101,24 @@ export async function applyMentions(
     );
   }
 
+  const candidates = await usersWhoCanRead(client, projectId);
+
   let result = commentText;
 
   for (const username of mentions) {
-    const candidates = (await client.projects.getProjectUsers(projectId, {
-      s: username,
-    })) as unknown as ProjectUser[];
-
-    // Vikunja's search is a substring match, so "joni" comes back carrying "jonisousa".
-    // Only an exact username is the person the caller named.
-    const user = (candidates ?? []).find((candidate) => candidate.username === username);
+    // Only an exact username is the person the caller named. A substring match would put the
+    // wrong person's name in the comment, which is worse than refusing.
+    const user = candidates.find((candidate) => candidate.username === username);
 
     if (!user) {
-      const offered = (candidates ?? [])
+      const offered = candidates
         .map((candidate) => candidate.username)
         .filter(Boolean)
         .join(', ');
       throw new MCPError(
         ErrorCode.VALIDATION_ERROR,
         `Cannot mention "${username}": no user with that exact username can read project ${projectId}.` +
-          (offered ? ` The project search returned: ${offered}.` : ''),
+          (offered ? ` The users who can are: ${offered}.` : ''),
       );
     }
 
