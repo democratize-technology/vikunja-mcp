@@ -29,16 +29,20 @@ describe('Security Validation Utilities', () => {
       expect(result).toBe('This is a valid string');
     });
 
-    it('should escape HTML special characters (when not XSS)', () => {
-      const testCases = [
-        { input: 'Hello <world>', expected: 'Hello &lt;world&gt;' },
-        { input: 'Test "quoted" string', expected: 'Test &quot;quoted&quot; string' },
-        { input: "Test 'single' quotes", expected: 'Test &#x27;single&#x27; quotes' },
-        { input: 'path/to/file', expected: 'path&#x2F;to&#x2F;file' }
+    it('should leave safe punctuation alone rather than entity-escaping it', () => {
+      // Dangerous content is rejected above rather than encoded, so escaping what survives only
+      // mangled ordinary text: an ampersand became &amp; and a slash became &#x2F;. It also made
+      // the write paths disagree, because task create ran this and task update did not.
+      const unchanged = [
+        'Hello <world>',
+        'Test "quoted" string',
+        "Test 'single' quotes",
+        'path/to/file',
+        'Reports & accounts',
       ];
 
-      testCases.forEach(({ input, expected }) => {
-        expect(sanitizeString(input)).toBe(expected);
+      unchanged.forEach((input) => {
+        expect(sanitizeString(input)).toBe(input);
       });
     });
 
@@ -729,14 +733,13 @@ describe('Security Validation Utilities', () => {
       });
     });
 
-    it('should escape safe HTML content', () => {
-      // Test that safe HTML tags are escaped rather than stripped
+    it('should pass safe HTML through untouched', () => {
+      // Vikunja stores a task description as HTML and renders it itself, and a mention is an
+      // element the notifier has to see intact, so escaping here would break the content it is
+      // supposed to be protecting.
       const safeInput = '<b>Bold text</b><em>Emphasis</em>';
-      const result = sanitizeString(safeInput);
-      // HTML entities should be escaped
-      expect(result).toContain('&lt;b&gt;');
-      expect(result).toContain('&lt;em&gt;');
-      expect(typeof result).toBe('string');
+
+      expect(sanitizeString(safeInput)).toBe(safeInput);
     });
   });
 });
