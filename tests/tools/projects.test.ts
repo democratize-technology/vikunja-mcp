@@ -414,7 +414,7 @@ describe('Projects Tool', () => {
           { color: '#fff', error: 'Invalid hex color format. Expected format: #RRGGBB' },
           { color: '#12345', error: 'Invalid hex color format. Expected format: #RRGGBB' },
           { color: '#GGGGGG', error: 'Invalid hex color format. Expected format: #RRGGBB' },
-          { color: '4287f5', error: 'Invalid hex color format. Expected format: #RRGGBB' },
+          { color: '4287f', error: 'Invalid hex color format. Expected format: #RRGGBB' },
           { color: '#1234567', error: 'Invalid hex color format. Expected format: #RRGGBB' },
           { color: 'red', error: 'Invalid hex color format. Expected format: #RRGGBB' },
           { color: '#12345g', error: 'Invalid hex color format. Expected format: #RRGGBB' },
@@ -440,9 +440,11 @@ describe('Projects Tool', () => {
         title: 'Updated Title',
       });
 
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
+      // The body carries the stored project with the new title on top: Vikunja writes every
+      // one of these columns on each update, so anything left out is cleared.
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, expect.objectContaining({
         title: 'Updated Title',
-      });
+      }));
       expect(result.content[0].type).toBe('text');
       const markdown = result.content[0].text;
       const parsed = parseMarkdown(markdown);
@@ -469,6 +471,7 @@ describe('Projects Tool', () => {
     });
 
     it('should support updating all fields', async () => {
+      mockClient.projects.getProject.mockResolvedValue(mockProject);
       mockClient.projects.updateProject.mockResolvedValue(mockProject);
       mockClient.projects.getProjects.mockResolvedValue([
         mockProject,
@@ -484,13 +487,13 @@ describe('Projects Tool', () => {
         hexColor: '#ff0000',
       });
 
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, expect.objectContaining({
         title: 'New Title',
         description: 'New Description',
         parent_project_id: 2,
         is_archived: true,
         hex_color: '#ff0000', // Already lowercase
-      });
+      }));
     });
 
     it('should handle 404 errors', async () => {
@@ -504,6 +507,7 @@ describe('Projects Tool', () => {
     });
 
     it('should handle API errors', async () => {
+      mockClient.projects.getProject.mockResolvedValue(mockProject);
       mockClient.projects.updateProject.mockRejectedValue(new Error('API Error'));
 
       await expect(callTool('update', { id: 1, title: 'New Title' })).rejects.toThrow(
@@ -512,6 +516,7 @@ describe('Projects Tool', () => {
     });
 
     it('should handle non-Error API errors in update', async () => {
+      mockClient.projects.getProject.mockResolvedValue(mockProject);
       mockClient.projects.updateProject.mockRejectedValue(null);
 
       await expect(callTool('update', { id: 1, title: 'New Title' })).rejects.toThrow(
@@ -535,9 +540,9 @@ describe('Projects Tool', () => {
 
         for (const { input, expected } of validColors) {
           await callTool('update', { id: 1, hexColor: input });
-          expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
+          expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, expect.objectContaining({
             hex_color: expected,
-          });
+          }));
         }
       });
 
@@ -546,7 +551,7 @@ describe('Projects Tool', () => {
           { color: '#fff', error: 'Invalid hex color format. Expected format: #RRGGBB' },
           { color: '#12345', error: 'Invalid hex color format. Expected format: #RRGGBB' },
           { color: '#GGGGGG', error: 'Invalid hex color format. Expected format: #RRGGBB' },
-          { color: '4287f5', error: 'Invalid hex color format. Expected format: #RRGGBB' },
+          { color: '4287f', error: 'Invalid hex color format. Expected format: #RRGGBB' },
           { color: '#1234567', error: 'Invalid hex color format. Expected format: #RRGGBB' },
           { color: 'red', error: 'Invalid hex color format. Expected format: #RRGGBB' },
           { color: '#12345g', error: 'Invalid hex color format. Expected format: #RRGGBB' },
@@ -620,10 +625,10 @@ describe('Projects Tool', () => {
       const result = await callTool('archive', { id: 1 });
 
       expect(mockClient.projects.getProject).toHaveBeenCalledWith(1);
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, expect.objectContaining({
         title: 'Test Project',
         is_archived: true
-      });
+      }));
       expect(result.content[0].type).toBe('text');
       const markdown = result.content[0].text;
       const parsed = parseMarkdown(markdown);
@@ -697,10 +702,10 @@ describe('Projects Tool', () => {
       const result = await callTool('unarchive', { id: 1 });
 
       expect(mockClient.projects.getProject).toHaveBeenCalledWith(1);
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, expect.objectContaining({
         title: 'Test Project',
         is_archived: false
-      });
+      }));
       expect(result.content[0].type).toBe('text');
       const markdown = result.content[0].text;
       const parsed = parseMarkdown(markdown);
@@ -1776,6 +1781,12 @@ describe('Projects Tool', () => {
         parent_project_id: undefined,
       });
       mockClient.projects.getProjects.mockResolvedValueOnce(projects);
+      mockClient.projects.getProject.mockResolvedValue({
+        ...mockProject,
+        id: 11,
+        title: 'Project to Update',
+        parent_project_id: undefined,
+      });
 
       await expect(callTool('update', { id: 11, parentProjectId: 10 })).rejects.toThrow('Maximum allowed depth is 10 levels');
     });

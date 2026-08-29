@@ -144,10 +144,10 @@ describe('Projects Tool Mock Fixes', () => {
       const result = await callTool('archive', { id: 1 });
 
       expect(mockClient.projects.getProject).toHaveBeenCalledWith(1);
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, expect.objectContaining({
         title: 'Test Project',
         is_archived: true
-      });
+      }));
       expect(result.content[0].type).toBe('text');
       const markdown = result.content[0].text;
       const parsed = parseMarkdown(markdown);
@@ -167,10 +167,10 @@ describe('Projects Tool Mock Fixes', () => {
       const result = await callTool('unarchive', { id: 1 });
 
       expect(mockClient.projects.getProject).toHaveBeenCalledWith(1);
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, expect.objectContaining({
         title: 'Test Project',
         is_archived: false
-      });
+      }));
       expect(result.content[0].type).toBe('text');
       const markdown = result.content[0].text;
       const parsed = parseMarkdown(markdown);

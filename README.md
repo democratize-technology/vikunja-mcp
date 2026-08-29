@@ -295,6 +295,12 @@ vikunja_tasks.update({
   priority: 5
 })
 
+// Move a task to another project. Fields you do not name keep their stored values.
+vikunja_tasks.update({
+  id: 123,
+  projectId: 2
+})
+
 // Update recurring settings on an existing task
 vikunja_tasks.update({
   id: 123,
@@ -403,7 +409,9 @@ vikunja_tasks.bulk-create({
   ]
 })
 
-// Bulk update multiple tasks with the same field value
+// Bulk update multiple tasks with the same field value.
+// Only the named field is written; every other field on each task is left alone. Each task is
+// then read back and compared, and the call fails naming any task that did not take the value.
 vikunja_tasks.bulk-update({
   taskIds: [123, 124, 125],
   field: "done",          // Field to update

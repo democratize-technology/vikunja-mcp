@@ -162,18 +162,33 @@ export function sanitizeString(value: string): string {
     /-webkit-binding\s*:/gi,
 
     // SQL injection patterns
-    /(\b(SELECT|INSERT|UPDATE|DELETE|DROP|CREATE|ALTER|EXEC|UNION|EXECUTE|TRUNCATE)\b)/gi,
+    //
+    // Bare keywords are deliberately not listed here. This server speaks HTTP and JSON to
+    // Vikunja and builds no SQL, so "update the docs" and "delete the old branch" are ordinary
+    // task text, not attacks, and rejecting them stopped a task manager storing English. The one
+    // SQL-shaped surface is the filter expression language, guarded by validateFilterExpression.
+    // What is left is statement shape and the punctuation that breaks out of a query.
     /(\b(OR|AND)\s+\d+\s*=\s*\d+)/gi,
     /(\b(OR|AND)\s+['"].*['"]\s*=\s*['"].*['"])/gi,
     /(\b(WAITFOR\s+DELAY|SLEEP\s*\(|BENCHMARK\s*\(|DBMS_PIPE\.RECEIVE_MESSAGE)\b)/gi,
-    /(--|#|\/\*|\*\/)/gi,  // SQL comments
-    /(\b(INFORMATION_SCHEMA|SYS|MASTER|MSDB|MYSQL|PG_CATALOG)\b)/gi,
+    /['"]\s*(--|#|\/\*)/g,  // a quote closed straight into a comment, as in admin'--
+    /<!--/g,  // HTML comment, which the old bare "--" rule used to catch by accident
+    /-->/g,
+    /\bunion\b\s+(all\s+)?\bselect\b/gi,
+    /\binsert\b\s+\binto\b/gi,
+    /\bdelete\b\s+\bfrom\b/gi,
+    /\bupdate\b[\s\S]{0,80}?\bset\b\s*[\w"`[.]+\s*=/gi,
+    /\b(drop|truncate|alter)\b\s+\b(table|database|schema|index|view|column)\b/gi,
+    /\b(exec|execute)\b\s*\(/gi,
+    /(\b(INFORMATION_SCHEMA|PG_CATALOG|MSDB)\b)/gi,
     /(\b(XP_|SP_)\w+)/gi,  // SQL Server extended procedures
 
     // Command injection patterns (more specific to avoid false positives)
     // Removed the broad shell pattern to allow safe HTML tags that should be escaped instead of rejected
-    /(\b(wget|curl|nc|netcat|telnet|ssh|ftp|sftp)\b)/gi,
-    /(rm\s+-rf|del\s+\/s|format|fdisk|mkfs)/gi,
+    // A tool name only reads as an attack when something is chaining it onto another command;
+    // on its own it is a word people write in tasks, as in "curl the endpoint and see".
+    /[;|&`]\s*\b(wget|curl|nc|netcat|telnet|ssh|ftp|sftp|bash|sh|python|perl|powershell)\b/gi,
+    /(rm\s+-rf|del\s+\/s|fdisk|mkfs)/gi,
     /(>\s*\/dev\/null|2>&1|\|\|)/gi,
     /(\$\([^)]*\)|`[^`]*`)/gi,  // Command substitution
 
@@ -234,7 +249,7 @@ export function sanitizeString(value: string): string {
     /&lt;style[^&]*&gt;/gi,
     /&lt;form[^&]*on[^&]*&gt;/gi,
     /javascript:[^&]*/gi,
-    /on\w+[^&]*=/gi,
+    /<[^>]*\son\w+\s*=/gi,  // event handler inside a tag, not the letters "on" in prose
     /&lt;!--.*?--&gt;/gis,  // HTML-encoded comments
   ];
 
@@ -244,6 +259,15 @@ export function sanitizeString(value: string): string {
     if (pattern.test(lowerValue)) {
       throw new MCPError(ErrorCode.VALIDATION_ERROR, 'String contains potentially dangerous content');
     }
+  }
+
+  // "select ... from" is a query shape, but it is also a sentence: "select the best option from
+  // the list". A query carries something a sentence does not, so both have to be present before
+  // this is called an attack.
+  const selectFrom = /\bselect\b[\s\S]{0,120}?\bfrom\b/i;
+  const queryPunctuation = /(\*|['"`;]|--|\/\*|\b\w+\.\w+\b)/;
+  if (selectFrom.test(lowerValue) && queryPunctuation.test(lowerValue)) {
+    throw new MCPError(ErrorCode.VALIDATION_ERROR, 'String contains potentially dangerous content');
   }
 
   // Step 2: Apply comprehensive sanitization for safe content
@@ -261,17 +285,11 @@ export function sanitizeString(value: string): string {
   normalizedValue = normalizedValue.replace(/\/etc\/passwd/gi, 'etc/passwd');
   normalizedValue = normalizedValue.replace(/c:\\windows\\system32/gi, 'c:/windows/system32');
 
-  // Apply proper HTML escaping (order matters: & must be first)
-  return normalizedValue
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#x27;')
-    .replace(/\//g, '&#x2F;')
-    .replace(/\\/g, '&#x5C;')  // Escape backslashes too
-    .replace(/`/g, '&#x60;')   // Escape backticks
-    .replace(/=/g, '&#x3D;')   // Escape equals signs in attributes
+  // No HTML escaping. Anything genuinely dangerous was rejected above rather than encoded, and
+  // escaping the survivors only mangled ordinary punctuation: an ampersand became &amp; and a
+  // slash became &#x2F;. It also made the two write paths disagree, because create ran this and
+  // update did not, so the same sentence stored differently depending on which call wrote it.
+  return normalizedValue;
 }
 
 /**

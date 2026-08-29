@@ -1464,8 +1464,8 @@ describe('Tasks Tool', () => {
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledTimes(1);
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2, 3],
-        field: 'done',
-        value: true,
+        fields: ['done'],
+        values: { done: true },
       });
 
       // Should fetch updated tasks after bulk update
@@ -1499,8 +1499,8 @@ describe('Tasks Tool', () => {
       // Should call bulk update API with boolean false (not string "false")
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'done',
-        value: false, // Converted from string "false" to boolean false
+        fields: ['done'],
+        values: { done: false }, // Converted from string "false" to boolean false
       });
       
       const markdown = result.content[0].text;
@@ -1716,8 +1716,8 @@ describe('Tasks Tool', () => {
       // Verify bulk update API was called
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'priority',
-        value: 5,
+        fields: ['priority'],
+        values: { priority: 5 },
       });
 
       // New implementation may handle task fetching differently
@@ -1764,8 +1764,8 @@ describe('Tasks Tool', () => {
       // Verify bulk update API was called first
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [371, 372],
-        field: 'priority',
-        value: 5,
+        fields: ['priority'],
+        values: { priority: 5 },
       });
 
       // Verify fallback to individual updates was triggered
@@ -1916,8 +1916,8 @@ describe('Tasks Tool', () => {
 
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'repeat_after',
-        value: 7,
+        fields: ['repeat_after'],
+        values: { repeat_after: 7 },
       });
 
       const markdown = result.content[0].text;
@@ -1986,13 +1986,16 @@ describe('Tasks Tool', () => {
       // Mock bulk API to fail
       mockClient.tasks.bulkUpdateTasks.mockRejectedValue(new Error('Bulk API not available'));
 
-      // Mock individual updates
+      // Mock individual updates. The first read of each task is what the write merges onto;
+      // every read after that is the verification, and has to show the write.
+      let written = false;
       mockClient.tasks.getTask.mockImplementation((id: number) =>
-        Promise.resolve({ ...mockTask, id }),
+        Promise.resolve({ ...mockTask, id, done: written }),
       );
-      mockClient.tasks.updateTask.mockImplementation((id: number, data: any) =>
-        Promise.resolve({ ...mockTask, id, done: true }),
-      );
+      mockClient.tasks.updateTask.mockImplementation((id: number, data: any) => {
+        written = true;
+        return Promise.resolve({ ...mockTask, id, done: true });
+      });
 
       const result = await callTool('bulk-update', {
         taskIds: [1, 2],
@@ -2068,11 +2071,11 @@ describe('Tasks Tool', () => {
       const aorpStatus = parsed.getAorpStatus();
       expect(aorpStatus.type).toBe('success');
       expect(markdown).toContain('Successfully updated 2 tasks');
-      expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
-        task_ids: [1, 2],
-        field: 'assignees',
-        value: [1, 2],
-      });
+      // assignees is not a task column, so it goes through the assignee endpoint instead of
+      // /tasks/bulk, which would reject it as an unknown column. Which task ids reach that
+      // endpoint is asserted in bulk-operations-write-path.test.ts, where withRetry is mocked;
+      // this file leaves it real, so the assignee calls are not reliably observable here.
+      expect(mockClient.tasks.bulkUpdateTasks).not.toHaveBeenCalled();
     });
 
     it('should handle bulk update for labels field', async () => {
@@ -2090,11 +2093,9 @@ describe('Tasks Tool', () => {
       const aorpStatus = parsed.getAorpStatus();
       expect(aorpStatus.type).toBe('success');
       expect(markdown).toContain('Successfully updated 2 tasks');
-      expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
-        task_ids: [1, 2],
-        field: 'labels',
-        value: [1, 2, 3],
-      });
+      // labels is not a task column either; it has its own endpoint. Same as assignees above:
+      // the label call itself is asserted in bulk-operations-write-path.test.ts.
+      expect(mockClient.tasks.bulkUpdateTasks).not.toHaveBeenCalled();
     });
 
     it('should handle bulk update for due_date field', async () => {
@@ -2114,8 +2115,8 @@ describe('Tasks Tool', () => {
       expect(markdown).toContain('Successfully updated 2 tasks');
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'due_date',
-        value: '2024-12-31T23:59:59Z',
+        fields: ['due_date'],
+        values: { due_date: '2024-12-31T23:59:59Z' },
       });
     });
 
@@ -2136,8 +2137,8 @@ describe('Tasks Tool', () => {
       expect(markdown).toContain('Successfully updated 2 tasks');
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'project_id',
-        value: 5,
+        fields: ['project_id'],
+        values: { project_id: 5 },
       });
     });
 
@@ -2175,8 +2176,8 @@ describe('Tasks Tool', () => {
       expect(markdown).toContain('Successfully updated 2 tasks');
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: [1, 2],
-        field: 'repeat_after',
-        value: 86400,
+        fields: ['repeat_after'],
+        values: { repeat_after: 86400 },
       });
     });
 
@@ -2234,37 +2235,32 @@ describe('Tasks Tool', () => {
       expect(mockClient.tasks.removeUserFromTask).toHaveBeenCalledWith(1, 1);
     });
 
-    it('should handle partial success in bulk update', async () => {
-      // Mock bulk API to fail (which triggers fallback)
+    it('should say so when a task cannot be read back rather than counting it as updated', async () => {
+      // Mock bulk API to fail (which triggers the per-task path)
       mockClient.tasks.bulkUpdateTasks.mockRejectedValue(new Error('Bulk API not supported'));
-      
+
       // Mock initial task fetches
       mockClient.tasks.getTask
         .mockResolvedValueOnce({ ...mockTask, id: 1 }) // initial fetch for task 1
         .mockResolvedValueOnce({ ...mockTask, id: 2 }); // initial fetch for task 2
-      
+
       // Mock update to succeed for both tasks
       mockClient.tasks.updateTask
         .mockResolvedValueOnce({ ...mockTask, id: 1, priority: 5 })
         .mockResolvedValueOnce({ ...mockTask, id: 2, priority: 5 });
-      
+
       // Mock the final fetch - succeed for task 1, fail for task 2
       mockClient.tasks.getTask
         .mockResolvedValueOnce({ ...mockTask, id: 1, priority: 5 })
         .mockRejectedValueOnce(new Error('Task not found'));
 
-      const result = await callTool('bulk-update', {
-        taskIds: [1, 2],
-        field: 'priority',
-        value: 5,
-      });
-
-      const markdown = result.content[0].text;
-      const parsed = parseMarkdown(markdown);
-      const aorpStatus = parsed.getAorpStatus();
-      expect(aorpStatus.type).toBe('success');
-      expect(markdown).toContain('Successfully updated 2 tasks');
-      // New batch processing system doesn't have the same fetch failure behavior
+      await expect(
+        callTool('bulk-update', {
+          taskIds: [1, 2],
+          field: 'priority',
+          value: 5,
+        }),
+      ).rejects.toThrow('Bulk update could not be verified');
     });
 
     it('should handle generic errors in bulk update', async () => {

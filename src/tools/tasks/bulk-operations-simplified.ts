@@ -49,6 +49,33 @@ const successResponse = (op: string, msg: string, tasks: Task[], meta: Record<st
 
 // ==================== BULK UPDATE ====================
 
+/**
+ * The bulk fields that map one-to-one onto a Vikunja task column, so POST /tasks/bulk can
+ * write them. `assignees` and `labels` are not columns and go through their own endpoints.
+ */
+const COLUMN_FIELDS = ['done', 'priority', 'due_date', 'project_id', 'repeat_after', 'repeat_mode'];
+
+/**
+ * Does the stored task actually carry the value the caller asked for?
+ *
+ * The comparison is the whole point of the read-back, so it has to be honest about the two
+ * cases where the stored form differs from what was sent: the server normalises dates, and
+ * assignees and labels are not columns and cannot be compared this way at all.
+ */
+function fieldMatches(task: Task | undefined | null, field: string, value: unknown): boolean {
+  if (!task) return false;
+  const stored = (task as unknown as Record<string, unknown>)[field];
+
+  if (field === 'due_date') {
+    if (typeof stored !== 'string' || typeof value !== 'string') return false;
+    const a = new Date(stored).getTime();
+    const b = new Date(value).getTime();
+    return Number.isNaN(a) || Number.isNaN(b) ? stored === value : a === b;
+  }
+
+  return stored === value;
+}
+
 export async function bulkUpdateTasks(args: BulkUpdateArgs): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
   try {
     validateBulkUpdate(args);
@@ -56,18 +83,27 @@ export async function bulkUpdateTasks(args: BulkUpdateArgs): Promise<{ content: 
     const taskIds = args.taskIds ?? [];
     const client = await getClientFromContext();
 
-    const updateWithFallback = async (): Promise<{ content: Array<{ type: 'text'; text: string }> }> => {
+    if (!args.field) throw new MCPError(ErrorCode.VALIDATION_ERROR, 'Field required');
+    const field = args.field;
+    let value = args.value;
+    if (field === 'repeat_mode' && typeof value === 'string') {
+      value = REPEAT_MODE_MAP[value] ?? value;
+    }
+
+    // Writes each task one at a time, reading it first so the whole object goes back.
+    // POST /tasks/{id} replaces every mutable column, so a partial body clears the rest.
+    const updateEachTask = async (): Promise<void> => {
       const updateResult = await processors.update.processBatches(taskIds, async (taskId) => {
         const current = await client.tasks.getTask(taskId);
-        const update = applyFieldUpdate({ ...current }, args.field, args.value);
+        const update = applyFieldUpdate({ ...current }, field, value);
 
         const updated = await client.tasks.updateTask(taskId, update);
 
-        if (args.field === 'assignees' && Array.isArray(args.value)) {
+        if (field === 'assignees' && Array.isArray(value)) {
           const currentAssignees = (await client.tasks.getTask(taskId)).assignees?.map((a: Assignee) => a.id) || [];
-          if (args.value.length > 0) {
+          if (value.length > 0) {
             try {
-              await withRetry(() => client.tasks.bulkAssignUsersToTask(taskId, { user_ids: args.value as number[] }), { ...RETRY_CONFIG.AUTH_ERRORS, shouldRetry: isAuthenticationError });
+              await withRetry(() => client.tasks.bulkAssignUsersToTask(taskId, { user_ids: value as number[] }), { ...RETRY_CONFIG.AUTH_ERRORS, shouldRetry: isAuthenticationError });
             } catch (assigneeError) {
               if (isAuthenticationError(assigneeError)) throw new MCPError(ErrorCode.API_ERROR, 'Assignee operations may have authentication issues');
               throw assigneeError;
@@ -78,8 +114,8 @@ export async function bulkUpdateTasks(args: BulkUpdateArgs): Promise<{ content: 
             catch (e) { if (isAuthenticationError(e)) throw new MCPError(ErrorCode.API_ERROR, `${AUTH_ERROR_MESSAGES.ASSIGNEE_REMOVE_PARTIAL} (Retried ${RETRY_CONFIG.AUTH_ERRORS.maxRetries} times)`); throw e; }
           }
         }
-        if (args.field === 'labels' && Array.isArray(args.value)) {
-          await withRetry(() => client.tasks.updateTaskLabels(taskId, { label_ids: args.value as number[] }), { ...RETRY_CONFIG.AUTH_ERRORS, shouldRetry: isAuthenticationError });
+        if (field === 'labels' && Array.isArray(value)) {
+          await withRetry(() => client.tasks.updateTaskLabels(taskId, { label_ids: value as number[] }), { ...RETRY_CONFIG.AUTH_ERRORS, shouldRetry: isAuthenticationError });
         }
         return updated;
       });
@@ -90,57 +126,72 @@ export async function bulkUpdateTasks(args: BulkUpdateArgs): Promise<{ content: 
         if (firstError instanceof MCPError && firstError.message.includes('authentication')) throw firstError;
         throw new MCPError(ErrorCode.API_ERROR, `Bulk update failed. Could not update any tasks. Failed IDs: ${updateResult.failed.map(f => f.originalItem).join(', ')}`);
       }
-      return successResponse('update-task', `Successfully updated ${taskIds.length} tasks`, updateResult.successful, {
-        count: taskIds.length, affectedFields: [args.field], performanceMetrics: {
-          totalDuration: updateResult.metrics.totalDuration, operationsPerSecond: updateResult.metrics.operationsPerSecond,
-          apiCallsUsed: updateResult.metrics.successfulOperations + updateResult.metrics.failedOperations,
-        },
-      });
     };
 
-    try {
-      if (!args.field) throw new MCPError(ErrorCode.VALIDATION_ERROR, 'Field required');
-      const bulkOp = { task_ids: taskIds, field: args.field, value: args.value };
-      if (args.field === 'repeat_mode' && typeof args.value === 'string') {
-        bulkOp.value = REPEAT_MODE_MAP[args.value] ?? args.value;
+    if (COLUMN_FIELDS.includes(field)) {
+      // POST /tasks/bulk writes only the columns named in `fields`, reading each one from
+      // `values`. When `fields` is empty the server falls back to writing every mutable column
+      // from `values`, so a payload without it erases title, description, done, due_date,
+      // priority, hex_color and percent_done on every task in the list.
+      //
+      // node-vikunja's TaskBulkOperation type says {task_ids, field, value}, which the server
+      // does not read at all. The cast is deliberate: the type is wrong, not the payload.
+      const bulkOp = {
+        task_ids: taskIds,
+        fields: [field],
+        values: { [field]: value },
+      } as unknown as Parameters<typeof client.tasks.bulkUpdateTasks>[0];
+
+      try {
+        await client.tasks.bulkUpdateTasks(bulkOp);
+      } catch (bulkError) {
+        logger.warn('Bulk endpoint failed, updating each task instead', { error: (bulkError as Error).message });
+        await updateEachTask();
       }
-
-      const result = await client.tasks.bulkUpdateTasks(bulkOp);
-      let updatedTasks: Task[] = [];
-      let shouldFallback = false;
-
-      if (Array.isArray(result) && result.length > 0) {
-        const isValid = result.every(t => t && typeof t === 'object' && 'project_id' in t && 'title' in t);
-        let hasValue = true;
-        if (args.field && ['priority', 'done', 'due_date', 'project_id'].includes(args.field)) {
-          hasValue = result.every(t => t[args.field as keyof Task] === args.value);
-        }
-        if (isValid && hasValue) {
-          updatedTasks = result;
-        } else if (isValid && !hasValue) {
-          // API returned success but values weren't updated - trigger fallback
-          shouldFallback = true;
-        }
-      }
-
-      // If we have valid updated tasks and no fallback needed, return success
-      if (updatedTasks.length > 0 && !shouldFallback) {
-        return successResponse('update-task', `Successfully updated ${taskIds.length} tasks`, updatedTasks, { count: taskIds.length, affectedFields: [args.field] });
-      }
-
-      if (shouldFallback) {
-        logger.warn('Bulk update API returned success but values not updated, falling back to individual updates');
-        return await updateWithFallback();
-      }
-
-      const fetchResult = await processors.update.processBatches(taskIds, async (id) => await client.tasks.getTask(id));
-      return successResponse('update-task', `Successfully updated ${taskIds.length} tasks${fetchResult.failed.length > 0 ? ` (${fetchResult.failed.length} could not be fetched)` : ''}`, fetchResult.successful, {
-        count: taskIds.length, affectedFields: [args.field], ...(fetchResult.failed.length > 0 && { fetchErrors: fetchResult.failed.length }),
-      });
-    } catch (bulkError) {
-      logger.warn('Bulk API failed, using fallback', { error: (bulkError as Error).message });
-      return await updateWithFallback();
+    } else {
+      // assignees and labels are not task columns; they have their own endpoints.
+      await updateEachTask();
     }
+
+    // Read every task back and compare. The response is not evidence: the malformed payload
+    // this fix replaces returned a success line and an array of tasks while writing nothing the
+    // caller asked for and clearing everything they did not name.
+    const verification = await processors.update.processBatches(taskIds, async (id) => ({
+      id,
+      task: await client.tasks.getTask(id),
+    }));
+
+    if (verification.failed.length > 0) {
+      const unreadable = verification.failed.map(f => f.originalItem).join(', ');
+      throw new MCPError(
+        ErrorCode.API_ERROR,
+        `Bulk update could not be verified. These tasks could not be read back, so whether they were updated is unknown: ${unreadable}`,
+      );
+    }
+
+    // assignees and labels live in their own tables and are not comparable this way, so the
+    // read-back proves nothing for them. Say so in the metadata rather than imply otherwise.
+    const verifiable = COLUMN_FIELDS.includes(field);
+    if (verifiable) {
+      const notApplied = verification.successful
+        .filter(read => !fieldMatches(read.task, field, value))
+        .map(read => read.id);
+
+      if (notApplied.length > 0) {
+        throw new MCPError(
+          ErrorCode.API_ERROR,
+          `Bulk update reported success but ${notApplied.length} of ${taskIds.length} tasks did not take ${field}. Task IDs still unchanged: ${notApplied.join(', ')}`,
+        );
+      }
+    }
+
+    const updatedTasks = verification.successful.map(read => read.task).filter(Boolean);
+
+    return successResponse('update-task', `Successfully updated ${verification.successful.length} tasks`, updatedTasks, {
+      count: verification.successful.length,
+      affectedFields: [field],
+      verifiedByReadBack: verifiable,
+    });
   } catch (error) {
     if (error instanceof MCPError) throw error;
     if (error instanceof Error && (error.message.includes('fetch failed') || error.message.includes('ECONNREFUSED') || error.message.includes('ENOTFOUND'))) throw handleFetchError(error, 'bulk update tasks');

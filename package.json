@@ -16,6 +16,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc",
+    "postbuild": "chmod +x dist/index.js",
     "test": "jest --silent",
     "test:watch": "jest --watch --silent",
     "test:coverage": "jest --coverage --silent",
@@ -58,7 +59,7 @@
     "@cfworker/json-schema": "^4.1.1",
     "@modelcontextprotocol/sdk": "^1.20.2",
     "async-mutex": "^0.5.0",
-    "better-sqlite3": "^12.4.1",
+    "better-sqlite3": "^13.0.3",
     "dotenv": "^17.2.3",
     "express-rate-limit": "^8.2.1",
     "jsonata": "^2.1.0",

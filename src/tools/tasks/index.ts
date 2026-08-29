@@ -172,6 +172,9 @@ export function registerTasksTool(
       // Comment fields
       comment: z.string().optional(),
       commentId: z.number().optional(),
+      // Usernames to mention. Each must appear as @username in the comment text; the server
+      // builds the <mention-user> element Vikunja notifies on, and refuses an unknown username.
+      mentions: z.array(z.string()).optional(),
       // Bulk operation fields
       taskIds: z.array(z.number()).optional(),
       field: z.string().optional(),
