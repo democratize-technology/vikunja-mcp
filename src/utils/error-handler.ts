@@ -33,6 +33,31 @@ const SECURITY_PATTERNS = [
 ];
 
 /**
+ * Render a thrown value that is not an `Error` into a message fragment.
+ *
+ * Primitives render verbatim: a thrown string or bare status code is genuinely
+ * useful when debugging and says far more than "Unknown error". Output still
+ * passes through `sanitize()` afterwards.
+ *
+ * Objects deliberately do NOT. An upstream API can reject with an arbitrary
+ * payload, and lifting `.message` off it, or invoking its own `toString`, would
+ * pipe that payload straight into a user-visible MCP error. There is no safe
+ * subset to extract, so the whole value is dropped.
+ */
+function describeNonError(error: unknown): string {
+  switch (typeof error) {
+    case 'string':
+      return error;
+    case 'number':
+    case 'boolean':
+    case 'bigint':
+      return String(error);
+    default:
+      return 'Unknown error';
+  }
+}
+
+/**
  * Type-safe error handler that preserves security while reducing complexity
  */
 class SecureErrorHandler {
@@ -154,16 +179,7 @@ class SecureErrorHandler {
       );
     }
 
-    // Only real Error instances contribute their message to the output. Any
-    // other shape (plain strings, objects, null, etc.) becomes "Unknown
-    // error" so that arbitrary upstream API payloads never leak into the
-    // user-visible MCP error surface.
-    let message: string;
-    if (error instanceof Error) {
-      message = error.message;
-    } else {
-      message = 'Unknown error';
-    }
+    const message = error instanceof Error ? error.message : describeNonError(error);
 
     const sanitized = this.sanitize(message);
     return new MCPError(ErrorCode.API_ERROR, `Failed to ${operation}: ${sanitized}`);
@@ -177,20 +193,7 @@ class SecureErrorHandler {
       return error;
     }
 
-    let message: string;
-    if (error instanceof Error) {
-      message = error.message;
-    } else if (typeof error === 'string') {
-      message = error;
-    } else if (typeof error === 'number' || typeof error === 'boolean') {
-      message = String(error);
-    } else {
-      // Plain objects (even those with a message property), null, undefined,
-      // symbols, and bigints all become "Unknown error" here. Extracting
-      // .message from untrusted plain objects would let arbitrary upstream
-      // payloads into user-visible MCP errors.
-      message = 'Unknown error';
-    }
+    const message = error instanceof Error ? error.message : describeNonError(error);
 
     const sanitized = this.sanitize(message);
 
