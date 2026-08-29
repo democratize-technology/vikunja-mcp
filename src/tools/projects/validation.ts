@@ -21,13 +21,19 @@ export const validateId = validateSharedId;
  * Validates that a hex color is in the correct format (#RRGGBB)
  */
 export function validateHexColor(hexColor: string): void {
-  // Validates hex color in format #RRGGBB (6 hex digits)
-  if (!/^#[0-9A-Fa-f]{6}$/.test(hexColor)) {
+  // Six hex digits, with or without the leading #. The API returns hex_color without it, so a
+  // colour read from a project has to be writable straight back.
+  if (!/^#?[0-9A-Fa-f]{6}$/.test(hexColor)) {
     throw new MCPError(
       ErrorCode.VALIDATION_ERROR,
-      'Invalid hex color format. Expected format: #RRGGBB (e.g., #4287f5, #FF0000, #00ff00)',
+      'Invalid hex color format. Expected format: #RRGGBB or RRGGBB (e.g., #4287f5, FF0000, 00ff00)',
     );
   }
+}
+
+/** Normalises either accepted form to the #rrggbb the API is sent. */
+export function normaliseHexColor(hexColor: string): string {
+  return `#${hexColor.replace(/^#/, '').toLowerCase()}`;
 }
 
 /**

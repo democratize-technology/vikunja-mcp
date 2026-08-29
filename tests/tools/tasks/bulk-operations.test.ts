@@ -134,39 +134,42 @@ describe('Bulk operations', () => {
       it('should convert string "true" to boolean for done field', async () => {
         const mockTasks = [{ id: 1, done: true }, { id: 2, done: true }];
         mockClient.tasks.bulkUpdateTasks.mockResolvedValue(mockTasks);
+        mockClient.tasks.getTask.mockImplementation(async (id) => mockTasks.find(t => t.id === id));
 
         await bulkUpdateTasks({ taskIds: [1, 2], field: 'done', value: 'true' });
 
         expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
           task_ids: [1, 2],
-          field: 'done',
-          value: true,
+          fields: ['done'],
+          values: { done: true },
         });
       });
 
       it('should convert string "false" to boolean for done field', async () => {
         const mockTasks = [{ id: 1, done: false }, { id: 2, done: false }];
         mockClient.tasks.bulkUpdateTasks.mockResolvedValue(mockTasks);
+        mockClient.tasks.getTask.mockImplementation(async (id) => mockTasks.find(t => t.id === id));
 
         await bulkUpdateTasks({ taskIds: [1, 2], field: 'done', value: 'false' });
 
         expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
           task_ids: [1, 2],
-          field: 'done',
-          value: false,
+          fields: ['done'],
+          values: { done: false },
         });
       });
 
       it('should convert string numbers to numbers for priority field', async () => {
         const mockTasks = [{ id: 1, priority: 3 }, { id: 2, priority: 3 }];
         mockClient.tasks.bulkUpdateTasks.mockResolvedValue(mockTasks);
+        mockClient.tasks.getTask.mockImplementation(async (id) => mockTasks.find(t => t.id === id));
 
         await bulkUpdateTasks({ taskIds: [1, 2], field: 'priority', value: '3' });
 
         expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
           task_ids: [1, 2],
-          field: 'priority',
-          value: 3,
+          fields: ['priority'],
+          values: { priority: 3 },
         });
       });
     });
@@ -178,13 +181,14 @@ describe('Bulk operations', () => {
           { id: 2, title: 'Task 2', done: true },
         ];
         mockClient.tasks.bulkUpdateTasks.mockResolvedValue(mockTasks);
+        mockClient.tasks.getTask.mockImplementation(async (id) => mockTasks.find(t => t.id === id));
 
         const result = await bulkUpdateTasks({ taskIds: [1, 2], field: 'done', value: true });
 
         expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
           task_ids: [1, 2],
-          field: 'done',
-          value: true,
+          fields: ['done'],
+          values: { done: true },
         });
 
         const markdown = result.content[0].text;
@@ -218,13 +222,14 @@ describe('Bulk operations', () => {
       it('should handle repeat_mode conversion', async () => {
         const mockTasks = [{ id: 1, repeat_mode: 1 }];
         mockClient.tasks.bulkUpdateTasks.mockResolvedValue(mockTasks);
+        mockClient.tasks.getTask.mockImplementation(async (id) => mockTasks.find(t => t.id === id));
 
         await bulkUpdateTasks({ taskIds: [1], field: 'repeat_mode', value: 'month' });
 
         expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
           task_ids: [1],
-          field: 'repeat_mode',
-          value: 1,
+          fields: ['repeat_mode'],
+          values: { repeat_mode: 1 },
         });
       });
     });
@@ -235,7 +240,9 @@ describe('Bulk operations', () => {
         const mockTask = { id: 1, title: 'Task 1', done: true };
 
         mockClient.tasks.bulkUpdateTasks.mockRejectedValue(bulkError);
-        mockClient.tasks.getTask.mockResolvedValue({ id: 1, title: 'Task 1', done: false });
+        mockClient.tasks.getTask
+          .mockResolvedValueOnce({ id: 1, title: 'Task 1', done: false })
+          .mockResolvedValue({ id: 1, title: 'Task 1', done: true });
         mockClient.tasks.updateTask.mockResolvedValue(mockTask);
 
         const result = await bulkUpdateTasks({ taskIds: [1], field: 'done', value: true });
@@ -287,15 +294,14 @@ describe('Bulk operations', () => {
         );
       });
 
-      it('should handle bulk update that reports success but didnt actually update', async () => {
+      it('should fail loudly when the server reports success but the task did not change', async () => {
         const mockTask = { id: 1, title: 'Task 1', project_id: 1, done: false }; // Value not updated
         mockClient.tasks.bulkUpdateTasks.mockResolvedValue([mockTask]);
+        mockClient.tasks.getTask.mockResolvedValue(mockTask);
 
-        // This should trigger fallback due to value mismatch
-        const result = await bulkUpdateTasks({ taskIds: [1], field: 'done', value: true });
-
-        // Should have fallen back to individual update
-        expect(mockClient.tasks.updateTask).toHaveBeenCalled();
+        await expect(bulkUpdateTasks({ taskIds: [1], field: 'done', value: true })).rejects.toThrow(
+          'Bulk update reported success but 1 of 1 tasks did not take done. Task IDs still unchanged: 1'
+        );
       });
     });
 
@@ -653,13 +659,14 @@ describe('Bulk operations', () => {
       const mockTasks = taskIds.map(id => ({ id, title: `Task ${id}`, done: true }));
 
       mockClient.tasks.bulkUpdateTasks.mockResolvedValue(mockTasks);
+      mockClient.tasks.getTask.mockImplementation(async (id) => mockTasks.find(t => t.id === id));
 
       const result = await bulkUpdateTasks({ taskIds, field: 'done', value: true });
 
       expect(mockClient.tasks.bulkUpdateTasks).toHaveBeenCalledWith({
         task_ids: taskIds,
-        field: 'done',
-        value: true,
+        fields: ['done'],
+        values: { done: true },
       });
 
       const markdown = result.content[0].text;

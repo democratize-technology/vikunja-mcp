@@ -119,6 +119,11 @@ export interface UpdateProjectRequest {
   color?: string;
   hex_color?: string;
   is_archived?: boolean;
+  /**
+   * Vikunja writes position on every project update, so it has to be resent or it goes to 0
+   * and the project jumps to the top of the sidebar.
+   */
+  position?: number;
 }
 
 // Task filtering types

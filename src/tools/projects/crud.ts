@@ -7,7 +7,7 @@ import type { Project, ProjectListParams } from 'node-vikunja';
 import { MCPError, ErrorCode, type CreateProjectRequest, type UpdateProjectRequest } from '../../types';
 import { getClientFromContext } from '../../client';
 import { transformApiError, handleStatusCodeError } from '../../utils/error-handler';
-import { validateId, validateHexColor, validateProjectData, calculateProjectDepth } from './validation';
+import { validateId, validateHexColor, normaliseHexColor, validateProjectData, calculateProjectDepth } from './validation';
 import { createProjectResponse, createProjectListResponse } from './response-formatter';
 import { formatAorpAsMarkdown } from '../../utils/response-factory';
 
@@ -96,6 +96,27 @@ export interface ArchiveProjectArgs {
   verbosity?: string;
   useOptimizedFormat?: boolean;
   useAorp?: boolean;
+}
+
+/**
+ * The project fields Vikunja writes on every update.
+ *
+ * UpdateProject in the API names title, is_archived, identifier, hex_color and position as the
+ * columns it always writes, plus parent_project_id when it is present and description when it is
+ * not empty. Anything left out of the body is therefore cleared, so every partial edit is built
+ * on top of these.
+ *
+ * parent_project_id is deliberately absent: Vikunja only touches it when it is sent, and sending
+ * it puts the call through the reparenting permission gate for no reason.
+ */
+function writableProjectFields(project: Project): UpdateProjectRequest {
+  const data: UpdateProjectRequest = { title: project.title };
+  if (project.description !== undefined) data.description = project.description;
+  if (project.identifier !== undefined) data.identifier = project.identifier;
+  if (project.hex_color !== undefined) data.hex_color = project.hex_color;
+  if (project.position !== undefined) data.position = project.position;
+  if (project.is_archived !== undefined) data.is_archived = project.is_archived;
+  return data;
 }
 
 /**
@@ -273,7 +294,7 @@ export async function createProject(
     // Normalize hex color if provided
     let normalizedColor = hexColor;
     if (hexColor) {
-      normalizedColor = hexColor.toLowerCase();
+      normalizedColor = normaliseHexColor(hexColor);
     }
 
     // Build projectData object, only including defined properties to satisfy exactOptionalPropertyTypes
@@ -366,8 +387,13 @@ export async function updateProject(
 
     const client = await getClientFromContext();
 
-    // Get current project
+    // Get current project. The update is built on top of it, so a read that comes back empty
+    // has to stop the write: carrying on would send a partial body and clear everything the
+    // caller did not name.
     const currentProject = await client.projects.getProject(id);
+    if (!currentProject) {
+      throw new MCPError(ErrorCode.NOT_FOUND, `Project with ID ${id} not found`);
+    }
 
     // Get all projects for hierarchy validation
     let allProjects: Project[] = [];
@@ -392,7 +418,13 @@ export async function updateProject(
       validationUpdateData.hexColor = hexColor;
     }
 
-    const resolvedParentProjectId = parentProjectId ?? (currentProject && typeof currentProject.parent_project_id === 'number' ? currentProject.parent_project_id : undefined);
+    // A top-level project carries parent_project_id 0, which is not an id and must not be
+    // validated as one, or every update to a top-level project is rejected out of hand.
+    const storedParentProjectId =
+      currentProject && typeof currentProject.parent_project_id === 'number' && currentProject.parent_project_id > 0
+        ? currentProject.parent_project_id
+        : undefined;
+    const resolvedParentProjectId = parentProjectId ?? storedParentProjectId;
     if (resolvedParentProjectId !== undefined) {
       validationUpdateData.parentProjectId = resolvedParentProjectId;
     }
@@ -410,8 +442,13 @@ export async function updateProject(
       }
     }
 
-    // Prepare update data
-    const updateData: UpdateProjectRequest = {};
+    // Vikunja's UpdateProject writes title, is_archived, identifier, hex_color and position on
+    // every call, whether or not the body carried them, so anything left out is cleared. Start
+    // from the stored project and override only the fields the caller named.
+    //
+    // parent_project_id is deliberately not seeded: Vikunja only touches it when it is present,
+    // and sending it puts the call through the reparenting permission gate for no reason.
+    const updateData: UpdateProjectRequest = writableProjectFields(currentProject);
 
     if (title !== undefined) {
       updateData.title = title.trim();
@@ -426,7 +463,7 @@ export async function updateProject(
       updateData.is_archived = isArchived;
     }
     if (hexColor !== undefined) {
-      updateData.hex_color = hexColor.toLowerCase();
+      updateData.hex_color = normaliseHexColor(hexColor);
     }
 
     const updatedProject = await client.projects.updateProject(id, updateData as Project);
@@ -549,9 +586,10 @@ export async function archiveProject(
       };
     }
 
-    // Archive the project
+    // Archive the project. Same rule as updateProject: Vikunja writes hex_color, identifier
+    // and position on every call, so they go back with the change or they are cleared.
     const project = await client.projects.updateProject(id, {
-      title: currentProject.title,
+      ...writableProjectFields(currentProject),
       is_archived: true
     } as Project);
 
@@ -624,9 +662,9 @@ export async function unarchiveProject(
       };
     }
 
-    // Unarchive the project
+    // Unarchive the project. See archiveProject for why the whole project goes back.
     const project = await client.projects.updateProject(id, {
-      title: currentProject.title,
+      ...writableProjectFields(currentProject),
       is_archived: false
     } as Project);
 

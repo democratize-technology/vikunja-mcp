@@ -7,6 +7,7 @@ import { MCPError, ErrorCode } from '../../../types';
 import { CommentOperationsService } from './CommentOperationsService';
 import { commentValidationService } from './CommentValidationService';
 import { commentResponseFormatter } from './CommentResponseFormatter';
+import { applyMentions } from './MentionService';
 
 /**
  * Add a comment to a task or list task comments
@@ -14,6 +15,8 @@ import { commentResponseFormatter } from './CommentResponseFormatter';
 export async function handleComment(args: {
   id?: number;
   comment?: string;
+  /** Usernames to mention. Each must appear as @username in the comment text. */
+  mentions?: string[];
 }): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
   try {
     const { taskId, commentText } = commentValidationService.validateCommentInput(args);
@@ -31,7 +34,11 @@ export async function handleComment(args: {
     if (!commentText) {
       throw new MCPError(ErrorCode.VALIDATION_ERROR, 'Comment text is required for comment creation');
     }
-    const newComment = await CommentOperationsService.createComment(taskId, commentText);
+    const withMentions = args.mentions?.length
+      ? await applyMentions(taskId, commentText, args.mentions)
+      : commentText;
+
+    const newComment = await CommentOperationsService.createComment(taskId, withMentions);
 
     // Format and return response
     const response = commentResponseFormatter.formatCreateCommentResponse(newComment);

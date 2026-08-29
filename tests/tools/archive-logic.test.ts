@@ -78,10 +78,10 @@ describe('Archive/Unarchive Logic', () => {
       const result = await archiveProject({ id: 1 }, null);
 
       expect(mockClient.projects.getProject).toHaveBeenCalledWith(1);
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, expect.objectContaining({
         title: 'Test Project',
         is_archived: true
-      });
+      }));
 
       const markdown = result.content[0].text;
       expect(markdown).toContain('## ✅ Success');
@@ -112,10 +112,10 @@ describe('Archive/Unarchive Logic', () => {
       const result = await unarchiveProject({ id: 1 }, null);
 
       expect(mockClient.projects.getProject).toHaveBeenCalledWith(1);
-      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, {
+      expect(mockClient.projects.updateProject).toHaveBeenCalledWith(1, expect.objectContaining({
         title: 'Test Project',
         is_archived: false
-      });
+      }));
 
       const markdown = result.content[0].text;
       expect(markdown).toContain('## ✅ Success');
